@@ -1092,8 +1092,6 @@ silent regression:
   test/redact-prepush-target.test.ts now cover large clean diffs, seam
   proximity/normalization, duplicate findings, and long-line refusal
   (v1.88.1.0).
-- **supabase telemetry-ingest edge function** — zero tests; producer caps at
-  200 chars vs ingest's 500 (dead server cap); no column↔migration pin.
 - **gbrain-repo-policy-client** — no direct test file; the spawn-failed vs
   unreadable split (its raison d'être) and win32 bash-wrapping unpinned.
 - **extension client half of token bootstrap** — `POST /extension-token` 403
@@ -3261,7 +3259,7 @@ Smoke-200 is a sample; full coverage catches the long tail. Run time ~5min herme
 **Priority:** P2
 **Depends on:** v1 shipped + ~2 weeks real data
 
-#### ~~Cross-user aggregate attack dashboard (P2)~~ — CLI SHIPPED, web UI remains
+#### ~~Cross-user aggregate attack dashboard (P2)~~ — REMOVED with remote telemetry (the CLI, community-pulse and the Supabase backend are gone)
 
 CLI dashboard shipped in commits a5588ec0 (schema migration) + 2d107978
 (community-pulse edge function security aggregation) + 756875a7 (bin/gstack-
@@ -5126,12 +5124,6 @@ Genuine review findings deferred from the v1.63 ship because they are
 informational/polish, not correctness-blocking, and several want their own
 tests. Filed so they are tracked, not dropped.
 
-- **P2 — telemetry-sync HTTP-status outcome is dead code.** `_GSTACK_EGRESS_LAST_RECEIPT`
-  is set inside a command-substitution subshell in `bin/gstack-telemetry-sync`, so the
-  parent-shell guard that would append the HTTP status to the receipt never fires. The
-  generic `exit:N` outcome is still recorded, so the ledger is correct, just less
-  precise. Fix: have `_receipted_curl` persist the receipt id to a caller-readable temp
-  file, or restructure the call out of the subshell. (Confirmed by 3 review specialists.)
 - **P2 — context-bill "TOTAL on disk" double-counts child skills** in a root-as-container
   tree (this repo's own layout): `buildBill` sums the root skill's whole-tree walk plus
   each child's subtree again (~2x the TOTAL line). ALWAYS-ON / EAGER / --diff / --budget

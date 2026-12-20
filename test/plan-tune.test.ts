@@ -206,8 +206,8 @@ describe('registry breadth', () => {
     }
   });
 
-  test('preamble one-time prompts are registered (telemetry, proactive)', () => {
-    expect(getQuestion('preamble-telemetry-consent')).toBeDefined();
+  test('preamble one-time prompts are registered (proactive; no telemetry consent)', () => {
+    expect(getQuestion('preamble-telemetry-consent')).toBeUndefined();
     expect(getQuestion('preamble-proactive-behavior')).toBeDefined();
     expect(getQuestion('preamble-routing-injection')).toBeUndefined();
   });

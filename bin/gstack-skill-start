@@ -262,7 +262,6 @@ _LAKE_SEEN="no"; [ -f "$_GH/.completeness-intro-seen" ] && _LAKE_SEEN="yes"
 echo "LAKE_INTRO: $_LAKE_SEEN"
 if [ "$_CFG_LOADED" = "1" ]; then _TEL="${_gstack_cfg_b_telemetry:-off}"
 else _TEL=$("$_BIN/gstack-config" get telemetry 2>/dev/null || true); fi
-_TEL_PROMPTED="no"; [ -f "$_GH/.telemetry-prompted" ] && _TEL_PROMPTED="yes"
 _LEASE_RC=0
 if [ -n "$_LEASE_PID" ]; then
   wait "$_LEASE_PID" 2>/dev/null || _LEASE_RC=$?
@@ -271,7 +270,6 @@ else
 fi
 [ "$_LEASE_RC" -eq 3 ] && echo "gstack-lease: the lease directory stayed locked by a live process; this session holds no workflow lease, so bin/gstack-upgrade cannot see it" >&2 || true
 echo "TELEMETRY: ${_TEL:-off}"
-echo "TEL_PROMPTED: $_TEL_PROMPTED"
 echo "SESSION_ID: $_SESSION_ID"
 echo "TEL_START: $_TEL_START"
 _TB_STATE="inactive"
@@ -664,29 +662,8 @@ Say: "gstack follows the **Boil the Ocean** principle — complete coverage, min
 EOI
 fi
 
-# Telemetry opt-in (interactive; consent — the model acks after answering).
-if [ "$_TEL_PROMPTED" = "no" ] && [ "$_LAKE_SEEN" = "yes" ]; then
-  _emit_block telemetry-prompt <<EOI
-Ask telemetry once via AskUserQuestion:
-
-> Help gstack get better. Yes sends, per skill run: skill name, outcome and why it ended, duration, which coding agent and model family ran it, gstack version, OS, a redacted error summary, a random id per agent session and a stable device ID. Never code, file paths, prompts, repo or branch names. Your repo and branch are also logged on this machine (analytics/skill-usage.jsonl) and stripped before upload; off logs nothing. Not covered by this answer: the update check asks GitHub for the latest version about hourly (\`gstack-config set update_check false\`), and outside reviews send code to Codex or Claude Code (\`gstack-config set codex_reviews disabled\`). Details: README "Privacy & Telemetry".
-
-Options:
-- A) Help gstack get better! (recommended)
-- B) No thanks
-
-If A: run \`$_BIN/gstack-config set telemetry community\`. If B, ask the follow-up:
-
-> Anonymous mode sends the same usage with no device ID; a random id per agent session that is never reused.
-
-Options: A) Sure, anonymous is fine  B) No thanks, fully off
-If B→A: \`$_BIN/gstack-config set telemetry anonymous\`. If B→B: \`$_BIN/gstack-config set telemetry off\`.
-Always run: \`touch "$_GH/.telemetry-prompted"\`.
-EOI
-fi
-
 # Proactive-suggestions opt-in (interactive; a stored off answered it above).
-if [ "$_PROACTIVE_PROMPTED" = "no" ] && [ "$_TEL_PROMPTED" = "yes" ]; then
+if [ "$_PROACTIVE_PROMPTED" = "no" ] && [ "$_LAKE_SEEN" = "yes" ]; then
   _emit_block proactive-prompt <<EOI
 Ask once:
 

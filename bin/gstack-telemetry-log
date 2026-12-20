@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# gstack-telemetry-log — append a telemetry event to local JSONL
+# gstack-telemetry-log — append a usage event to local JSONL
+#
+# Local only: nothing here is sent off the machine (remote telemetry and its
+# Supabase backend were removed).
 #
 # Data flow:
 #   preamble (start) ──▶ .pending marker
 #   preamble (epilogue) ──▶ gstack-telemetry-log ──▶ skill-usage.jsonl
-#                                                 └──▶ gstack-telemetry-sync (bg)
 #
 # Usage:
 #   gstack-telemetry-log --skill qa --duration 142 --outcome success \
@@ -422,7 +424,7 @@ printf '{"v":1,"ts":"%s","event_type":"%s","skill":"%s","session_id":"%s","gstac
   "$HSESS_FIELD" "$FROM_FIELD" "$UPGRADE_ERR_FIELD" \
   "$REPO_SLUG" "$BRANCH" >> "$JSONL_FILE" 2>/dev/null || true
 
-# Local-only run-manifest sidecar (0600, never read or uploaded by gstack-telemetry-sync).
+# Local-only run-manifest sidecar (0600).
 # Joins locally to skill-usage.jsonl via session_id and to gstack-ship-receipt via
 # head/pr/prompt_sha/manifest_sha using the shared lib/run-manifest.ts contract.
 if [ -n "$HAS_MANIFEST_FLAG" ]; then
@@ -445,12 +447,6 @@ appendTelemetryRunManifest(process.env.GSTACK_MANIFEST_FILE!, {
   head: parts[9] || undefined,
 });
 ' 2>/dev/null || true
-fi
-
-# ─── Trigger sync if tier is not off ─────────────────────────
-SYNC_CMD="$GSTACK_DIR/bin/gstack-telemetry-sync"
-if [ -x "$SYNC_CMD" ]; then
-  "$SYNC_CMD" 2>/dev/null &
 fi
 
 exit 0

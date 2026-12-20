@@ -4527,12 +4527,6 @@ create_agents_sidecar() {
     fi
   done
 
-  # supabase/config.sh — required by gstack-telemetry-sync to resolve GSTACK_SUPABASE_URL
-  # (file-level on purpose: migrations/ and functions/ are dev-only)
-  if [ -f "$SOURCE_GSTACK_DIR/supabase/config.sh" ]; then
-    mkdir -p "$agents_gstack/supabase"
-    _link_or_copy "$SOURCE_GSTACK_DIR/supabase/config.sh" "$agents_gstack/supabase/config.sh"
-  fi
 }
 
 # ─── Helper: staged activation of a host runtime root (G0a) ──────────────────
@@ -4632,11 +4626,6 @@ create_codex_runtime_root() {
   fi
   _pf="$agents_dir/gstack/references/preamble-full.md"; [ -f "$_pf" ] || _pf="$gstack_dir/references/preamble-full.md"
   if [ -f "$_pf" ]; then mkdir -p "$codex_gstack/references"; _link_or_copy "$_pf" "$codex_gstack/references/preamble-full.md"; fi
-  # supabase/config.sh — required by gstack-telemetry-sync to resolve GSTACK_SUPABASE_URL
-  if [ -f "$gstack_dir/supabase/config.sh" ]; then
-    mkdir -p "$codex_gstack/supabase"
-    _link_or_copy "$gstack_dir/supabase/config.sh" "$codex_gstack/supabase/config.sh"
-  fi
 }
 
 create_factory_runtime_root() {
@@ -4677,11 +4666,6 @@ create_factory_runtime_root() {
   fi
   _pf="$factory_dir/gstack/references/preamble-full.md"; [ -f "$_pf" ] || _pf="$gstack_dir/references/preamble-full.md"
   if [ -f "$_pf" ]; then mkdir -p "$factory_gstack/references"; _link_or_copy "$_pf" "$factory_gstack/references/preamble-full.md"; fi
-  # supabase/config.sh — required by gstack-telemetry-sync to resolve GSTACK_SUPABASE_URL
-  if [ -f "$gstack_dir/supabase/config.sh" ]; then
-    mkdir -p "$factory_gstack/supabase"
-    _link_or_copy "$gstack_dir/supabase/config.sh" "$factory_gstack/supabase/config.sh"
-  fi
 }
 
 create_opencode_runtime_root() {
@@ -4728,11 +4712,6 @@ create_opencode_runtime_root() {
   fi
   _pf="$opencode_dir/gstack/references/preamble-full.md"; [ -f "$_pf" ] || _pf="$gstack_dir/references/preamble-full.md"
   if [ -f "$_pf" ]; then mkdir -p "$opencode_gstack/references"; _link_or_copy "$_pf" "$opencode_gstack/references/preamble-full.md"; fi
-  # supabase/config.sh — required by gstack-telemetry-sync to resolve GSTACK_SUPABASE_URL
-  if [ -f "$gstack_dir/supabase/config.sh" ]; then
-    mkdir -p "$opencode_gstack/supabase"
-    _link_or_copy "$gstack_dir/supabase/config.sh" "$opencode_gstack/supabase/config.sh"
-  fi
 }
 
 link_factory_skill_dirs() {
@@ -4872,11 +4851,6 @@ create_cursor_runtime_root() {
   fi
   _pf="$cursor_dir/gstack/references/preamble-full.md"; [ -f "$_pf" ] || _pf="$gstack_dir/references/preamble-full.md"
   if [ -f "$_pf" ]; then mkdir -p "$cursor_gstack/references"; _link_or_copy "$_pf" "$cursor_gstack/references/preamble-full.md"; fi
-  # supabase/config.sh — required by gstack-telemetry-sync to resolve GSTACK_SUPABASE_URL
-  if [ -f "$gstack_dir/supabase/config.sh" ]; then
-    mkdir -p "$cursor_gstack/supabase"
-    _link_or_copy "$gstack_dir/supabase/config.sh" "$cursor_gstack/supabase/config.sh"
-  fi
 }
 
 # Plant runtime assets into the repo-local generated skill dir so in-repo
@@ -5043,10 +5017,6 @@ create_copilot_runtime_root() {
   fi
   _pf="$copilot_dir/gstack/references/preamble-full.md"; [ -f "$_pf" ] || _pf="$gstack_dir/references/preamble-full.md"
   if [ -f "$_pf" ]; then mkdir -p "$copilot_gstack/references"; _link_or_copy "$_pf" "$copilot_gstack/references/preamble-full.md"; fi
-  if [ -f "$gstack_dir/supabase/config.sh" ]; then
-    mkdir -p "$copilot_gstack/supabase"
-    _link_or_copy "$gstack_dir/supabase/config.sh" "$copilot_gstack/supabase/config.sh"
-  fi
 }
 
 # Copilot invokes skills by frontmatter name, and /review is a built-in
@@ -5120,10 +5090,6 @@ create_agy_runtime_root() {
   fi
   _pf="$agy_dir/gstack/references/preamble-full.md"; [ -f "$_pf" ] || _pf="$gstack_dir/references/preamble-full.md"
   if [ -f "$_pf" ]; then mkdir -p "$agy_gstack/references"; _link_or_copy "$_pf" "$agy_gstack/references/preamble-full.md"; fi
-  if [ -f "$gstack_dir/supabase/config.sh" ]; then
-    mkdir -p "$agy_gstack/supabase"
-    _link_or_copy "$gstack_dir/supabase/config.sh" "$agy_gstack/supabase/config.sh"
-  fi
 }
 
 # Frontmatter names already equal the gstack-<skill> directories
@@ -5198,10 +5164,6 @@ create_gemini_runtime_root() {
   fi
   _pf="$gemini_dir/gstack/references/preamble-full.md"; [ -f "$_pf" ] || _pf="$gstack_dir/references/preamble-full.md"
   if [ -f "$_pf" ]; then mkdir -p "$gemini_gstack/references"; _link_or_copy "$_pf" "$gemini_gstack/references/preamble-full.md"; fi
-  if [ -f "$gstack_dir/supabase/config.sh" ]; then
-    mkdir -p "$gemini_gstack/supabase"
-    _link_or_copy "$gstack_dir/supabase/config.sh" "$gemini_gstack/supabase/config.sh"
-  fi
 }
 
 # Frontmatter names already equal the gstack-<skill> directories
@@ -5525,10 +5487,6 @@ if [ "$INSTALL_KIRO" -eq 1 ]; then
     fi
     _pf="$KIRO_DIR/gstack/references/preamble-full.md"; [ -f "$_pf" ] || _pf="$SOURCE_GSTACK_DIR/references/preamble-full.md"
     if [ -f "$_pf" ]; then mkdir -p "$KIRO_GSTACK/references"; _link_or_copy "$_pf" "$KIRO_GSTACK/references/preamble-full.md"; fi
-    if [ -f "$SOURCE_GSTACK_DIR/supabase/config.sh" ]; then
-      mkdir -p "$KIRO_GSTACK/supabase"
-      _link_or_copy "$SOURCE_GSTACK_DIR/supabase/config.sh" "$KIRO_GSTACK/supabase/config.sh"
-    fi
     if ! _preserve_skill_copy_edits "$KIRO_GSTACK"; then
       echo "  error: could not back up an edited SKILL.md copy under $KIRO_GSTACK; Kiro install stopped before overwriting it" >&2
       exit 1

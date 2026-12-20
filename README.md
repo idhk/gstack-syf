@@ -185,7 +185,7 @@ Run the doctor: `~/.claude/skills/gstack/bin/gstack-doctor` (on other hosts, `./
 
 ## Privacy
 
-Telemetry is off unless you opt in. The update check and second-model reviews (which send code to Codex or Claude Code under your own login) are on by default; each turns off with one setting ([docs/privacy.md](docs/privacy.md)).
+gstack has no remote telemetry; an opt-in usage log stays on your machine. The update check and second-model reviews (which send code to Codex or Claude Code under your own login) are on by default; each turns off with one setting ([docs/privacy.md](docs/privacy.md)).
 
 ## Docs
 

@@ -69,7 +69,7 @@ afterAll(() => {
  * CONDUCTOR_SESSION, SESSION_ID/TEL_START, EXPLAIN_LEVEL, QUESTION_TUNING,
  * PROACTIVE, SKILL_PREFIX, REPO_MODE, GSTACK_PLAN_MODE,
  * ARTIFACTS_SYNC, ...) and keys the script's OWN emission gates consume
- * (ACTIVATED, FIRST_TASK, LAKE_INTRO, TEL_PROMPTED, PROACTIVE_PROMPTED,
+ * (ACTIVATED, FIRST_TASK, LAKE_INTRO, PROACTIVE_PROMPTED,
  * HAS_ROUTING, VENDORED_GSTACK, ...). Both classes stay in
  * the emitted contract: the echoes are the debugging surface for the gates,
  * and prose in older installed renders may still read them.
@@ -88,7 +88,6 @@ const PROSE_REFERENCED_KEYS = [
   'FIRST_TASK',
   'LAKE_INTRO',
   'TELEMETRY',
-  'TEL_PROMPTED',
   'SESSION_ID',
   'TEL_START',
   'EXPLAIN_LEVEL',
@@ -597,12 +596,14 @@ describe('gstack-skill-start behavior', () => {
       const sid2 = second.match(/^SESSION_ID: (\S+)$/m)?.[1];
       const headers2 = second.match(/^GSTACK_INSTRUCTION_BEGIN: .*$/gm) ?? [];
       for (const h of headers2) expect(h.endsWith(` ${sid2}`)).toBe(true);
-      // Sequencing: telemetry-prompt is gated on the lake ack, so it must not
-      // appear while .completeness-intro-seen is absent.
-      expect(first).not.toContain('GSTACK_INSTRUCTION_BEGIN: telemetry-prompt');
+      // Sequencing: proactive-prompt is gated on the lake ack, so it must not
+      // appear while .completeness-intro-seen is absent. No telemetry consent
+      // prompt exists any more.
+      expect(first).not.toContain('GSTACK_INSTRUCTION_BEGIN: proactive-prompt');
       fs.writeFileSync(path.join(freshGh, '.completeness-intro-seen'), '');
       const third = runStart([], { GSTACK_HOME: freshGh });
-      expect(third).toContain('GSTACK_INSTRUCTION_BEGIN: telemetry-prompt');
+      expect(third).toContain('GSTACK_INSTRUCTION_BEGIN: proactive-prompt');
+      expect(third).not.toContain('GSTACK_INSTRUCTION_BEGIN: telemetry-prompt');
       expect(third).not.toContain('GSTACK_INSTRUCTION_BEGIN: lake-intro');
       // Ack-at-emit means the loop tip from run 2 never re-fires.
       expect(third).not.toContain('GSTACK_INSTRUCTION_BEGIN: first-loop-tip');
@@ -1664,7 +1665,6 @@ describe('lean hot-path conditional runtime GSTACK_INSTRUCTION blocks (GST-4723)
       fs.writeFileSync(path.join(gh, '.activated'), '1\n');
       fs.writeFileSync(path.join(gh, '.first-loop-tip-shown'), '1\n');
       fs.writeFileSync(path.join(gh, '.completeness-intro-seen'), '1\n');
-      fs.writeFileSync(path.join(gh, '.telemetry-prompted'), '1\n');
       fs.writeFileSync(path.join(gh, '.proactive-prompted'), '1\n');
       fs.writeFileSync(path.join(gh, '.feature-prompted-model-overlay'), '1\n');
       fs.writeFileSync(path.join(gh, 'config.yaml'), 'update_check: false\nproactive: off\nskill_prefix: true\n');

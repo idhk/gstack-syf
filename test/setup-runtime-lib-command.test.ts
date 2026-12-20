@@ -35,7 +35,7 @@ function extractFunction(name: string): string {
 // a complete statement list.
 function extractKiroBlock(): string {
   const startAnchor = 'mkdir -p "$KIRO_GSTACK" "$KIRO_GSTACK/browse" "$KIRO_GSTACK/gstack-upgrade" "$KIRO_GSTACK/review"';
-  const endAnchor = '_link_or_copy "$SOURCE_GSTACK_DIR/supabase/config.sh" "$KIRO_GSTACK/supabase/config.sh"\n    fi';
+  const endAnchor = '_link_or_copy "$_pf" "$KIRO_GSTACK/references/preamble-full.md"; fi';
   const start = SETUP_SRC.indexOf(startAnchor);
   const end = SETUP_SRC.indexOf(endAnchor, start);
   if (start < 0 || end < 0) throw new Error('Could not locate the Kiro install block in setup');
@@ -49,7 +49,6 @@ interface CommandResult {
   runStderr: string;
   learningsWritten: boolean;
   libIsSymlink: boolean | null;
-  supabaseConfigPresent: boolean;
   reviewStatus: number | null;
   reviewFreshness?: string;
 }
@@ -112,11 +111,6 @@ TOKEN=$("$1/bin/gstack-review-log" --start review)
       runStderr: run.stderr,
       learningsWritten,
       libIsSymlink: libLst ? libLst.isSymbolicLink() : null,
-      // Distinct defect (#2215): telemetry-class bin scripts source
-      // $GSTACK_DIR/supabase/config.sh to resolve GSTACK_SUPABASE_URL. The
-      // [ -f ... ] guard means a missing file degrades SILENTLY, so only a
-      // presence check on the installed root catches it.
-      supabaseConfigPresent: fs.existsSync(path.join(rootDir, 'supabase', 'config.sh')),
       reviewStatus: review.status,
       reviewFreshness: reviewRow ? JSON.parse(reviewRow).review_freshness?.status : undefined,
     };
@@ -185,7 +179,6 @@ describe.skipIf(process.platform === 'win32')('setup: bin commands resolve sibli
       expect(r.runStderr).not.toContain('lib/jsonl-store.ts');
       expect(r.runStatus, r.runStderr).toBe(0);
       expect(r.learningsWritten).toBe(true);
-      expect(r.supabaseConfigPresent).toBe(true);
       expect(r.reviewStatus).toBe(0);
       expect(r.reviewFreshness).toBe('CURRENT');
     });
@@ -198,7 +191,6 @@ describe.skipIf(process.platform === 'win32')('setup: bin commands resolve sibli
       expect(r.runStderr).not.toContain('lib/jsonl-store.ts');
       expect(r.runStatus, r.runStderr).toBe(0);
       expect(r.learningsWritten).toBe(true);
-      expect(r.supabaseConfigPresent).toBe(true);
       expect(r.reviewStatus).toBe(0);
       expect(r.reviewFreshness).toBe('CURRENT');
     });

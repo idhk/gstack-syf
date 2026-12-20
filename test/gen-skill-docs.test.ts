@@ -3675,7 +3675,6 @@ describe('telemetry', () => {
     expect(SKILL_START_SCRIPT).toMatch(/_TEL_START=("?\$\{EPOCHSECONDS:-\$\(date \+%s\)\}"?|\$\(date \+%s\))/);
     expect(SKILL_START_SCRIPT).toContain('_SESSION_ID=');
     expect(SKILL_START_SCRIPT).toContain('echo "TELEMETRY:');
-    expect(SKILL_START_SCRIPT).toContain('echo "TEL_PROMPTED:');
     expect(SKILL_START_SCRIPT).toMatch(/gstack-config" get telemetry/);
     // The render must tell the model to carry SESSION_ID/TEL_START to skill end.
     const content = fs.readFileSync(path.join(ROOT, 'SKILL.md'), 'utf-8');
@@ -3683,19 +3682,10 @@ describe('telemetry', () => {
     expect(content).toContain('TEL_START');
   });
 
-  test('telemetry opt-in prompt lives in gstack-skill-start (marker-gated emit)', () => {
-    // Token-reduction Phase 2: the one-time consent prompt left the renders
-    // (absence pinned by test/onboarding-moved-literals.test.ts); the script
-    // gates it on the marker files and emits it as a GSTACK_INSTRUCTION block
-    // with all three config-set outcomes and the ack INSIDE the block.
-    expect(SKILL_START_SCRIPT).toContain(
-      'if [ "$_TEL_PROMPTED" = "no" ] && [ "$_LAKE_SEEN" = "yes" ]; then',
-    );
-    expect(SKILL_START_SCRIPT).toContain('_emit_block telemetry-prompt');
-    expect(SKILL_START_SCRIPT).toContain('gstack-config set telemetry community');
-    expect(SKILL_START_SCRIPT).toContain('gstack-config set telemetry anonymous');
-    expect(SKILL_START_SCRIPT).toContain('gstack-config set telemetry off');
-    expect(SKILL_START_SCRIPT).toContain('touch "$_GH/.telemetry-prompted"');
+  test('no telemetry consent prompt: remote telemetry was removed', () => {
+    // The one-time consent prompt promised uploads that no longer exist.
+    expect(SKILL_START_SCRIPT).not.toContain('_emit_block telemetry-prompt');
+    expect(SKILL_START_SCRIPT).not.toContain('.telemetry-prompted');
   });
 
   test('opt-in preamble-full contains telemetry epilogue and gstack-skill-end script stays complete', () => {

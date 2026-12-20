@@ -67,7 +67,7 @@ if [ "$CHECK" -eq 0 ] && [ -r "$ROOT/bin/gstack-lab-env.sh" ]; then
 fi
 
 # upg_tel <upgrade_error> [from_version] — one upgrade_completed telemetry event
-# (docs/privacy.md), sent only when the user's telemetry setting allows it and
+# (docs/privacy.md), logged locally only when the user's telemetry setting allows it and
 # never from --check or an unattended session.
 upg_tel() {
   [ "$CHECK" -eq 1 ] && return 0
