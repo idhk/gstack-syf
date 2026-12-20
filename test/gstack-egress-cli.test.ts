@@ -3,8 +3,7 @@
  *
  * Spawns the real bin against a temp GSTACK_HOME: list filters, verify
  * exit-3-on-tamper (naming the first broken line), sizeWarning surfacing,
- * and grants against the upstream config keys (telemetry,
- * artifacts_sync_mode, redact_repo_visibility, redact_prepush_hook).
+ * and grants against the upstream config keys (artifacts_sync_mode, redact_repo_visibility, redact_prepush_hook).
  */
 
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
@@ -108,10 +107,12 @@ describe('gstack-egress verify', () => {
 });
 
 describe('gstack-egress grants', () => {
-  test('fresh home shows the five standing grants off, each naming file and revoke command', () => {
+  test('fresh home shows the four standing grants off, each naming file and revoke command', () => {
     const r = run(['grants']);
     expect(r.code).toBe(0);
-    for (const grant of ['telemetry', 'brain-sync', 'redact_repo_visibility', 'redact_prepush_hook', 'memorable-recall']) {
+    // Telemetry is no grant: nothing about usage is ever sent off the machine.
+    expect(r.stdout).not.toContain('telemetry');
+    for (const grant of ['brain-sync', 'redact_repo_visibility', 'redact_prepush_hook', 'memorable-recall']) {
       expect(r.stdout).toContain(grant);
     }
     expect(r.stdout).not.toContain('[GRANTED]');
@@ -119,7 +120,7 @@ describe('gstack-egress grants', () => {
     expect(r.stdout).toContain('revoke:');
   });
 
-  test('--json flips granted=true when telemetry and sync mode are enabled', () => {
+  test('--json flips granted=true when sync mode is enabled; a local-log telemetry setting is no grant', () => {
     const config = spawnSync(path.join(ROOT, 'bin', 'gstack-config'), ['set', 'telemetry', 'community'], {
       encoding: 'utf-8',
       env: { ...process.env, GSTACK_HOME: home },
@@ -134,9 +135,7 @@ describe('gstack-egress grants', () => {
     const r = run(['grants', '--json']);
     expect(r.code).toBe(0);
     const grants = JSON.parse(r.stdout);
-    const telemetry = grants.find((g: any) => g.grant === 'telemetry');
-    expect(telemetry.granted).toBe(true);
-    expect(telemetry.revoke).toContain('telemetry off');
+    expect(grants.find((g: any) => g.grant === 'telemetry')).toBeUndefined();
     const sync = grants.find((g: any) => g.grant === 'brain-sync');
     expect(sync.granted).toBe(true);
     expect(sync.value).toBe('full');
