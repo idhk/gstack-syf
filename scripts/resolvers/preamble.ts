@@ -16,7 +16,7 @@
  *
  * Telemetry data flow:
  *   1. Always: local JSONL append to ~/.gstack/analytics/ (inline, inspectable)
- *   2. If _TEL != "off" AND binary exists: gstack-telemetry-log for remote reporting
+ *   2. If _TEL != "off" AND binary exists: gstack-telemetry-log (local JSONL only)
  */
 
 

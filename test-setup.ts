@@ -58,10 +58,9 @@ for (const name of ['GBRAIN_DATABASE_URL', 'GBRAIN_DIRECT_DATABASE_URL', 'DATABA
   delete process.env[name];
   process.stderr.write(`test-setup: stripped inherited ${name}; tests must not reach a live gbrain\n`);
 }
-// Telemetry clients fall back to supabase/config.sh, the live project, when a
-// test leaves GSTACK_SUPABASE_URL unset; that is how about 554,000 test rows
-// reached it. With this set, config.sh yields no endpoint and nothing is sent.
-// test/telemetry-no-live-endpoint.test.ts holds the tripwire.
+// Remote telemetry and supabase/config.sh are gone, so no client has a live
+// endpoint to fall back to. The flag stays set as a guard for any future
+// client (old test runs once left about 554,000 fixture rows in a live backend).
 process.env.GSTACK_TEST_BLOCK_LIVE_TELEMETRY = '1';
 // One fixture root per test process (GST-1695). TMPDIR (TMP and TEMP on Windows)
 // points at it, so os.tmpdir() here, and $TMPDIR in a child spawned through
