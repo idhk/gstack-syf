@@ -123,10 +123,6 @@ describe('bin writers under a path containing an apostrophe', () => {
         // gstack-telemetry-log reads GSTACK_STATE_DIR (not GSTACK_HOME) for
         // its analytics dir; point both at the same isolated state tree.
         GSTACK_STATE_DIR: STATE,
-        // Keep the fire-and-forget gstack-telemetry-sync child inert: with no
-        // Supabase URL (and no supabase/config.sh in the copied tree) it
-        // exits 0 before any network attempt.
-        GSTACK_SUPABASE_URL: '',
       },
     );
     expect(r.status).toBe(0);

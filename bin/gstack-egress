@@ -139,22 +139,12 @@ function egressGrants(args: string[], home: string): number {
   for (const arg of args) if (arg !== '--json') usage(`unknown option: ${arg}`);
   const configFile = path.join(home, 'config.yaml');
 
-  const telemetry = configGet('telemetry') || 'off';
   const syncMode = configGet('artifacts_sync_mode') || 'off';
   const repoVisibility = configGet('redact_repo_visibility') || 'unknown';
   const prepushHook = configGet('redact_prepush_hook') || 'false';
   const memorableRecall = configGet('memorable_recall') || 'off';
 
   const grants: Grant[] = [
-    {
-      grant: 'telemetry',
-      value: telemetry,
-      granted: telemetry !== 'off',
-      detail: 'anonymous and community tiers upload usage events to Supabase; off stays local-only',
-      file: configFile,
-      key: 'telemetry',
-      revoke: 'gstack-config set telemetry off',
-    },
     {
       grant: 'brain-sync',
       value: syncMode,

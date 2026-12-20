@@ -48,7 +48,6 @@ const POLARITY: Record<string, 'fail-closed' | 'fail-open'> = {
   'brain-sync': 'fail-closed',
   'memory-ingest': 'fail-closed',
   'gbrain-sync': 'fail-closed',
-  'telemetry-sync': 'fail-closed',
   'browse-tunnel (ngrok)': 'fail-closed',
   'gbrain-mcp-verify': 'fail-closed',
   'supabase-provision': 'fail-closed',
@@ -70,8 +69,6 @@ const POLARITY: Record<string, 'fail-closed' | 'fail-open'> = {
   // #990: the same design commands on Gemini when no OpenAI key is set.
   'design-gemini': 'fail-open',
   'update-check': 'fail-open',
-  'security-dashboard': 'fail-open',
-  'community-dashboard': 'fail-open',
   'git-class user ops (artifacts-init, brain-restore, session-update)': 'fail-open',
   'context-bill --exact': 'fail-open',
 };
@@ -124,12 +121,9 @@ const MODULE_SINKS = [
 
 /** Shell sinks: must source the shared lib; every network op receipted. */
 const SHELL_SINKS = [
-  'bin/gstack-telemetry-sync',
   'bin/gstack-update-check',
   'bin/gstack-brain-sync',
   'bin/gstack-gbrain-mcp-verify',
-  'bin/gstack-security-dashboard',
-  'bin/gstack-community-dashboard',
   'bin/gstack-artifacts-init',
   'bin/gstack-brain-restore',
   'bin/gstack-session-update',
@@ -432,29 +426,21 @@ describe('egress receipt wiring tripwire', () => {
       'memorable-recall',
       'memory-ingest',
       'supabase-provision',
-      'telemetry-sync',
     ]);
     expect(open.sort()).toEqual([
-      'community-dashboard',
       'context-bill --exact',
       'design-gemini',
       'design-openai',
       'git-class user ops (artifacts-init, brain-restore, session-update)',
-      'security-dashboard',
       'update-check',
     ]);
   });
 
   test('polarity spot-checks: closed sinks refuse, open sinks warn', () => {
-    // telemetry-sync (closed): the wrapped POST uses the `closed` policy.
-    expect(read('bin/gstack-telemetry-sync')).toMatch(/_receipted_curl closed telemetry-sync/);
     // brain-sync (closed): refusal exits before the commit consumes the queue.
     expect(read('bin/gstack-brain-sync')).toMatch(/gstack-egress-receipt["']? write/);
     // update-check (open).
     expect(read('bin/gstack-update-check')).toMatch(/_receipted_curl open update-check/);
-    // dashboards (open).
-    expect(read('bin/gstack-security-dashboard')).toMatch(/_receipted_curl open security-dashboard/);
-    expect(read('bin/gstack-community-dashboard')).toMatch(/_receipted_curl open community-dashboard/);
     // mcp-verify (closed).
     expect(read('bin/gstack-gbrain-mcp-verify')).toMatch(/_receipted_curl closed gbrain-mcp-verify/);
     // supabase-provision (closed): TS module — the receipt is written before

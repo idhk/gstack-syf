@@ -210,12 +210,6 @@ if (selected) {
         checkOutput(dest, generationRoot, 'sidecar asset write');
       }
     }
-    const configFile = path.join(source, 'supabase/config.sh');
-    if (exists(configFile)) {
-      const dest = path.join(sidecar, 'supabase/config.sh');
-      if (exists(dest)?.isSymbolicLink()) checkOutput(path.dirname(dest), generationRoot, 'sidecar config write');
-      else checkOutput(dest, generationRoot, 'sidecar config write');
-    }
   }
 }
 

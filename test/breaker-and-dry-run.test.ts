@@ -1,7 +1,7 @@
 /**
  * Fault-injection and contract tests for lib/breaker.ts, bin/gstack-breaker,
- * and universal GSTACK_DRY_RUN=1 side-effect guards in bin/gstack-ship-release,
- * bin/gstack-ship-queue, and bin/gstack-telemetry-sync.
+ * and universal GSTACK_DRY_RUN=1 side-effect guards in bin/gstack-ship-release
+ * and bin/gstack-ship-queue.
  */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
@@ -36,7 +36,6 @@ const BREAKER_BIN = path.join(BIN, 'gstack-breaker');
 const CONFIG_BIN = path.join(BIN, 'gstack-config');
 const SHIP_RELEASE_BIN = path.join(BIN, 'gstack-ship-release');
 const SHIP_QUEUE_BIN = path.join(BIN, 'gstack-ship-queue');
-const TELEMETRY_SYNC_BIN = path.join(BIN, 'gstack-telemetry-sync');
 
 let tmpDir: string;
 let stateDir: string;
@@ -522,7 +521,7 @@ describe('circuit breaker fault injection (lib + bin/gstack-breaker)', () => {
   });
 });
 
-describe('GSTACK_DRY_RUN=1 side-effect guards on ship-release, ship-queue, and telemetry-sync', () => {
+describe('GSTACK_DRY_RUN=1 side-effect guards on ship-release and ship-queue', () => {
   test('bin/gstack-ship-release blocks push, finish (commit), and version with 0 commits/pushes/writes; normal when unset', () => {
     const { bare, work, head } = setupTempGitRepo();
     const remoteBefore = runGit(bare, ['for-each-ref', '--format=%(refname) %(objectname)']);
@@ -639,74 +638,6 @@ describe('GSTACK_DRY_RUN=1 side-effect guards on ship-release, ship-queue, and t
       expect(normal.stdout).not.toContain('DRY_RUN_BLOCKED');
       expect(fs.existsSync(ghLog)).toBe(true);
     }
-  });
-
-  test('bin/gstack-telemetry-sync blocks remote HTTP POST under GSTACK_DRY_RUN=1 and uploads normally when unset', () => {
-    const fakeBin = path.join(tmpDir, 'curl-bin');
-    const curlLog = path.join(tmpDir, 'curl.log');
-    fs.mkdirSync(fakeBin, { recursive: true });
-    fs.mkdirSync(path.join(stateDir, 'analytics'), { recursive: true });
-    fs.writeFileSync(path.join(stateDir, 'config.yaml'), 'telemetry: anonymous\n');
-    fs.writeFileSync(
-      path.join(stateDir, 'analytics', 'skill-usage.jsonl'),
-      '{"v":1,"ts":"2026-12-11T00:00:00Z","event_type":"skill_run","skill":"qa","session_id":"s1","gstack_version":"1.0.0.0","os":"linux","outcome":"success"}\n',
-    );
-    fs.writeFileSync(
-      path.join(fakeBin, 'curl'),
-      [
-        '#!/bin/sh',
-        'printf "%s\n" "$*" >> "$GSTACK_TEST_CURL_LOG"',
-        'out=""',
-        'while [ "$#" -gt 0 ]; do',
-        '  case "$1" in -o) shift; out="$1" ;; esac',
-        '  shift',
-        'done',
-        `[ -z "$out" ] || printf '{"inserted":1}' > "$out"`,
-        'printf "200"',
-        '',
-      ].join('\n'),
-      { mode: 0o755 },
-    );
-
-    const telEnv = {
-      GSTACK_DIR: ROOT,
-      GSTACK_SUPABASE_URL: 'https://telemetry.fixture.invalid',
-      GSTACK_SUPABASE_ANON_KEY: 'fixture-anon-key',
-      GSTACK_TEST_CURL_LOG: curlLog,
-      PATH: `${fakeBin}:${process.env.PATH ?? ''}`,
-    };
-
-    const blocked = runBin(TELEMETRY_SYNC_BIN, [], { ...telEnv, GSTACK_DRY_RUN: '1' });
-    expect(blocked.status).toBe(EXIT_DRY_RUN_BLOCKED);
-    expect(blocked.stdout.trim()).toBe('DRY_RUN_BLOCKED: action=telemetry-sync target=https://telemetry.fixture.invalid/functions/v1/telemetry-ingest');
-    expect(fs.existsSync(curlLog)).toBe(false);
-    expect(fs.existsSync(path.join(stateDir, 'analytics', '.last-sync-line'))).toBe(false);
-    expect(fs.existsSync(path.join(stateDir, 'analytics', '.last-sync-time'))).toBe(false);
-
-    // Case-insensitive 'TRUE' also blocks, and URL userinfo/query params are stripped from stdout and dry-run log.
-    const blockedCred = runBin(TELEMETRY_SYNC_BIN, [], {
-      ...telEnv,
-      GSTACK_SUPABASE_URL: ['https://user:supersecret', 'proxy.fixture.invalid:8443/base?apikey=leak#frag'].join('@'),
-      GSTACK_DRY_RUN: ' TRUE ',
-    });
-    expect(blockedCred.status).toBe(EXIT_DRY_RUN_BLOCKED);
-    expect(blockedCred.stdout.trim()).toBe('DRY_RUN_BLOCKED: action=telemetry-sync target=https://proxy.fixture.invalid:8443/functions/v1/telemetry-ingest');
-    expect(blockedCred.stdout).not.toContain('supersecret');
-    expect(blockedCred.stdout).not.toContain('leak');
-    const dryLogText = fs.readFileSync(dryRunLogPath(makeEnv()), 'utf8');
-    expect(dryLogText).not.toContain('supersecret');
-    expect(dryLogText).not.toContain('leak');
-    expect(fs.existsSync(curlLog)).toBe(false);
-
-    // Negative control: unset / '' / '0' performs the normal sync POST and updates cursor.
-    const normal = runBin(TELEMETRY_SYNC_BIN, [], { ...telEnv, GSTACK_DRY_RUN: '0' });
-    expect(normal.status).toBe(EXIT_OK);
-    expect(normal.stdout).not.toContain('DRY_RUN_BLOCKED');
-    expect(fs.existsSync(curlLog)).toBe(true);
-    const calls = fs.readFileSync(curlLog, 'utf8').trim().split('\n').filter(Boolean);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toContain('https://telemetry.fixture.invalid/functions/v1/telemetry-ingest');
-    expect(fs.readFileSync(path.join(stateDir, 'analytics', '.last-sync-line'), 'utf8').trim()).toBe('1');
   });
 });
 

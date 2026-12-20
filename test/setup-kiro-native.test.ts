@@ -33,7 +33,7 @@ describe.skipIf(process.platform === 'win32')('native Kiro setup installation', 
       const installed = path.join(home, '.kiro/skills');
       const generated = path.join(root, '.kiro/skills');
       try {
-        for (const rel of ['bin/tool', 'lib/helper.ts', 'browse/dist/browse', 'browse/bin/helper', 'supabase/config.sh']) put(path.join(root, rel), rel);
+        for (const rel of ['bin/tool', 'lib/helper.ts', 'browse/dist/browse', 'browse/bin/helper']) put(path.join(root, rel), rel);
         for (const name of ['gstack', 'gstack-upgrade', 'gstack-office-hours', 'gstack-review', 'gstack-autoplan', 'gstack-codex', 'gstack-claude-code']) {
           put(path.join(generated, name, 'SKILL.md'), skill(name, 'kiro native; ./setup --host kiro'));
           if (name !== 'gstack') put(path.join(root, name.replace(/^gstack-/, ''), 'SKILL.md.tmpl'), `name: ${name}`);

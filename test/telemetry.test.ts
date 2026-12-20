@@ -7,15 +7,9 @@ import * as os from 'os';
 const ROOT = path.resolve(import.meta.dir, '..');
 const BIN = path.join(ROOT, 'bin');
 
-// Each test owns its state and HTTP transport. The real logger backgrounds
-// sync while retaining stdout, and run() waits for that transport: the
-// command's stdout goes through cat, which exits only after every holder of
-// the pipe (the backgrounded sync included) closes it. execSync alone does
-// not guarantee that wait (Bun 1.3.x returns when the direct child exits).
-// Letting it reach the configured backend made a slow curl exceed our 10s
-// command timeout before the local marker assertions could run.
+// Each test owns its state and a recording curl stub, so a regression that
+// made the logger reach the network again shows up as a recorded request.
 let tmpDir: string;
-const FIXTURE_SUPABASE_URL = 'https://telemetry.fixture.invalid';
 
 function run(cmd: string, env: Record<string, string> = {}): string {
   return execSync(`{ ${cmd}\n} | cat; exit "\${PIPESTATUS[0]}"`, {
@@ -25,8 +19,7 @@ function run(cmd: string, env: Record<string, string> = {}): string {
       ...process.env,
       HOME: path.join(tmpDir, 'home'),
       GSTACK_STATE_DIR: tmpDir, GSTACK_STATE_ROOT: tmpDir, GSTACK_HOME: tmpDir,
-      GSTACK_DIR: ROOT, GSTACK_SUPABASE_URL: FIXTURE_SUPABASE_URL,
-      GSTACK_SUPABASE_ANON_KEY: 'fixture-anon-key',
+      GSTACK_DIR: ROOT,
       GSTACK_TEST_CURL_ARGS: path.join(tmpDir, 'curl-args'),
       ...env,
       // Preserve per-case bun stubs while keeping curl isolated in every case.
@@ -57,13 +50,6 @@ function curlRequests(): string[][] {
   return fs.readFileSync(file, 'utf8').split('\0\0').filter(Boolean).map(call => call.split('\0'));
 }
 
-function unconfiguredRoot(): string {
-  const fixture = path.join(tmpDir, 'unconfigured');
-  fs.mkdirSync(path.join(fixture, 'bin'), { recursive: true });
-  fs.copyFileSync(path.join(BIN, 'gstack-egress-lib.sh'), path.join(fixture, 'bin', 'gstack-egress-lib.sh'));
-  return fixture;
-}
-
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gstack-tel-'));
   fs.mkdirSync(path.join(tmpDir, 'home'));
@@ -76,7 +62,6 @@ fixture_body='{"inserted":1}'
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) shift; fixture_output="$1" ;;
-    */functions/v1/community-pulse) fixture_body='{"status":"ok","weekly_active":7,"change_pct":0,"top_skills":[],"crashes":[],"versions":[]}' ;;
   esac
   shift
 done
@@ -104,11 +89,8 @@ describe('gstack-telemetry-log', () => {
     expect(events[0].event_type).toBe('skill_run');
     expect(events[0].os).toBeTruthy();
     expect(events[0].gstack_version).toBeTruthy();
-    const requests = curlRequests();
-    expect(requests).toHaveLength(1);
-    expect(requests[0]).toContain(`${FIXTURE_SUPABASE_URL}/functions/v1/telemetry-ingest`);
-    expect(requests[0]).toContain('apikey: fixture-anon-key');
-    expect(requests[0][requests[0].indexOf('-X') + 1]).toBe('POST');
+    // Local only: logging an event never makes a network request.
+    expect(curlRequests()).toHaveLength(0);
   });
 
   test('produces no output when tier=off', () => {
@@ -640,61 +622,6 @@ describe('gstack-analytics', () => {
     const output7d = run(`${BIN}/gstack-analytics 7d`);
     expect(output7d).toContain('/qa');
     expect(output7d).toContain('last 7 days');
-  });
-});
-
-describe('gstack-telemetry-sync', () => {
-  test('exits silently with no Supabase URL configured', () => {
-    const result = run(`${BIN}/gstack-telemetry-sync`, {
-      GSTACK_DIR: unconfiguredRoot(), GSTACK_SUPABASE_URL: '', GSTACK_SUPABASE_ANON_KEY: '',
-    });
-    expect(result).toBe('');
-    expect(curlRequests()).toEqual([]);
-  });
-
-  test('exits silently with no JSONL file', () => {
-    const result = run(`${BIN}/gstack-telemetry-sync`, { GSTACK_SUPABASE_URL: 'http://localhost:9999' });
-    expect(result).toBe('');
-  });
-
-  test('does not rename JSONL field names (edge function expects raw names)', () => {
-    setConfig('telemetry', 'anonymous');
-    run(`${BIN}/gstack-telemetry-log --skill qa --duration 60 --outcome success --session-id raw-fields-1`);
-
-    const events = parseJsonl();
-    expect(events).toHaveLength(1);
-    // Edge function expects these raw field names, NOT Postgres column names
-    expect(events[0]).toHaveProperty('v');
-    expect(events[0]).toHaveProperty('ts');
-    expect(events[0]).toHaveProperty('sessions');
-    // Should NOT have Postgres column names
-    expect(events[0]).not.toHaveProperty('schema_version');
-    expect(events[0]).not.toHaveProperty('event_timestamp');
-    expect(events[0]).not.toHaveProperty('concurrent_sessions');
-  });
-});
-
-describe('gstack-community-dashboard', () => {
-  test('shows unconfigured message when no Supabase config available', () => {
-    // Use a fake GSTACK_DIR with no supabase/config.sh
-    const output = run(`${BIN}/gstack-community-dashboard`, {
-      GSTACK_DIR: unconfiguredRoot(),
-      GSTACK_SUPABASE_URL: '',
-      GSTACK_SUPABASE_ANON_KEY: '',
-    });
-    expect(output).toContain('Supabase not configured');
-    expect(output).toContain('gstack-analytics');
-  });
-
-  test('requests configured community stats through the isolated transport', () => {
-    const output = run(`${BIN}/gstack-community-dashboard`);
-    expect(output).toContain('gstack community dashboard');
-    expect(output).not.toContain('Supabase not configured');
-    expect(output).toContain('Weekly active installs: 7');
-    const requests = curlRequests();
-    expect(requests).toHaveLength(1);
-    expect(requests[0]).toContain(`${FIXTURE_SUPABASE_URL}/functions/v1/community-pulse`);
-    expect(requests[0]).toContain('apikey: fixture-anon-key');
   });
 });
 
