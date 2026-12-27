@@ -47,6 +47,10 @@ if [ "$_lab_early_active" -eq 1 ]; then
   exit 0
 fi
 . "$(dirname "$0")/gstack-state-root.sh" 2>/dev/null || { echo "$0: cannot resolve the gstack state root: $(dirname "$0")/gstack-state-root.sh is missing. fix: reinstall with ./setup or /gstack-upgrade (docs/state-root.md)" >&2; exit 1; }
+if gstack_telemetry_local_only; then
+  [ "$SHOW" -eq 0 ] || echo "Local-only telemetry: nothing is sent."
+  exit 0
+fi
 gstack_state_root_select
 STATE_DIR="$_gstack_sr_root"
 if [ "$SEEN" -eq 1 ]; then

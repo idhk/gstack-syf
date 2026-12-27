@@ -55,6 +55,7 @@ function clientEnv(extra: Record<string, string | undefined> = {}) {
     GSTACK_HOME: path.join(tmp, 'state'), GSTACK_STATE_ROOT: undefined, GSTACK_STATE_DIR: undefined,
     HOME: path.join(tmp, 'home'), GSTACK_DIR: ROOT, GSTACK_TEST_CURL_LOG: curlLog,
     PATH: `${path.join(tmp, 'bin')}:${process.env.PATH ?? ''}`,
+    GSTACK_TELEMETRY_POLICY: 'upstream',
     GSTACK_SUPABASE_URL: undefined, GSTACK_SUPABASE_ANON_KEY: undefined,
     ...extra,
   };

@@ -147,6 +147,14 @@ if [ "$TIER" = "off" ]; then
   exit 0
 fi
 
+# Only rows starting with `{"v":1,` enter the upload queue. Keep IDHK rows
+# local even if a later session uses the upstream policy or shares this log.
+LOCAL_FIELD=''
+if gstack_telemetry_local_only; then
+  LOCAL_FIELD='"local_only":true,'
+  TIER=anonymous
+fi
+
 # One row per onboarding step and outcome per install a day: setup sends its step on
 # every run, so anything rerunning ./setup in a loop repeated it hundreds of times an hour.
 # The day's marker is claimed with noclobber (O_EXCL), so concurrent runs send it once.
@@ -186,8 +194,8 @@ for PFILE in "$PENDING_DIR"/.pending-*; do
 
     # Write the stale event as outcome: unknown
     mkdir -p "$ANALYTICS_DIR"
-    printf '{"v":1,"ts":"%s","event_type":"skill_run","skill":"%s","session_id":"%s","gstack_version":"%s","os":"%s","arch":"%s","duration_s":null,"outcome":"unknown","error_class":null,"used_browse":false,"sessions":1}\n' \
-      "$P_TS" "$P_SKILL" "$P_SID" "$P_VER" "$P_OS" "$P_ARCH" >> "$JSONL_FILE" 2>/dev/null || true
+    printf '{%s"v":1,"ts":"%s","event_type":"skill_run","skill":"%s","session_id":"%s","gstack_version":"%s","os":"%s","arch":"%s","duration_s":null,"outcome":"unknown","error_class":null,"used_browse":false,"sessions":1}\n' \
+      "$LOCAL_FIELD" "$P_TS" "$P_SKILL" "$P_SID" "$P_VER" "$P_OS" "$P_ARCH" >> "$JSONL_FILE" 2>/dev/null || true
   fi
 done
 fi
@@ -327,8 +335,8 @@ case "$HARNESS_SESSION" in *[!0-9a-f]*|'') ;; *) [ ${#HARNESS_SESSION} -eq 16 ] 
 FROM_FIELD="null"
 if printf '%s' "$FROM_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$'; then FROM_FIELD="\"$FROM_VERSION\""; fi
 
-printf '{"v":1,"ts":"%s","event_type":"%s","skill":"%s","session_id":"%s","gstack_version":"%s","os":"%s","arch":"%s","duration_s":%s,"outcome":"%s","error_class":%s,"used_browse":%s,"sessions":%s,"installation_id":%s,"source":"%s","security_url_domain":%s,"security_payload_hash":%s,"security_confidence":%s,"security_layer":%s,"security_verdict":%s,"host":%s,"model_family":%s,"invoked":%s,"exit_reason":%s,"checks":%s,"routing":%s,"harness_session_id":%s,"from_version":%s,"upgrade_error":%s,"_repo_slug":"%s","_branch":"%s"}\n' \
-  "$TS" "$EVENT_TYPE" "$SKILL" "$SESSION_ID" "$GSTACK_VERSION" "$OS" "$ARCH" \
+printf '{%s"v":1,"ts":"%s","event_type":"%s","skill":"%s","session_id":"%s","gstack_version":"%s","os":"%s","arch":"%s","duration_s":%s,"outcome":"%s","error_class":%s,"used_browse":%s,"sessions":%s,"installation_id":%s,"source":"%s","security_url_domain":%s,"security_payload_hash":%s,"security_confidence":%s,"security_layer":%s,"security_verdict":%s,"host":%s,"model_family":%s,"invoked":%s,"exit_reason":%s,"checks":%s,"routing":%s,"harness_session_id":%s,"from_version":%s,"upgrade_error":%s,"_repo_slug":"%s","_branch":"%s"}\n' \
+  "$LOCAL_FIELD" "$TS" "$EVENT_TYPE" "$SKILL" "$SESSION_ID" "$GSTACK_VERSION" "$OS" "$ARCH" \
   "$DUR_FIELD" "$OUTCOME" "$ERR_FIELD" \
   "$BROWSE_BOOL" "${SESSIONS:-1}" \
   "$INSTALL_FIELD" "$SOURCE" \
@@ -364,7 +372,7 @@ fi
 
 # ─── Trigger sync if tier is not off ─────────────────────────
 SYNC_CMD="$GSTACK_DIR/bin/gstack-telemetry-sync"
-if [ -x "$SYNC_CMD" ]; then
+if [ -z "$LOCAL_FIELD" ] && [ -x "$SYNC_CMD" ]; then
   "$SYNC_CMD" 2>/dev/null &
 fi
 

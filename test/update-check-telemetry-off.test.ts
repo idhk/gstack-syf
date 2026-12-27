@@ -21,6 +21,7 @@ function pings(config: string, set?: string): number {
   fs.writeFileSync(path.join(shim, 'curl'), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${log}"\ncase "$*" in *VERSION*) cat "${path.join(ROOT, 'VERSION')}" ;; esac\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(state, 'config.yaml'), config);
   const env = {
+    GSTACK_TELEMETRY_POLICY: 'upstream',
     PATH: `${shim}:${process.env.PATH}`, HOME: home, TMPDIR: home, GSTACK_STATE_ROOT: state, GSTACK_DIR: ROOT,
     GSTACK_REMOTE_URL: 'https://version.example.invalid/VERSION', GSTACK_SUPABASE_URL: COLLECTOR, GSTACK_SUPABASE_ANON_KEY: 'k',
   };

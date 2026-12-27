@@ -35,7 +35,7 @@ afterEach(() => {
 function run(args: string[]) {
   const result = spawnSync(BIN, args, {
     encoding: 'utf-8',
-    env: { ...process.env, GSTACK_HOME: home },
+    env: { ...process.env, GSTACK_HOME: home, GSTACK_TELEMETRY_POLICY: 'upstream' },
     timeout: 30_000,
   });
   return { code: result.status ?? -1, stdout: result.stdout || '', stderr: result.stderr || '' };

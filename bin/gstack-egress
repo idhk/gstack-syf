@@ -145,7 +145,7 @@ function egressGrants(args: string[], home: string): number {
   const prepushHook = configGet('redact_prepush_hook') || 'false';
   const memorableRecall = configGet('memorable_recall') || 'off';
 
-  const grants: Grant[] = [
+  const allGrants: Grant[] = [
     {
       grant: 'telemetry',
       value: telemetry,
@@ -192,6 +192,7 @@ function egressGrants(args: string[], home: string): number {
       revoke: 'gstack-memorable disable (or gstack-config set memorable_recall off)',
     },
   ];
+  const grants = allGrants.filter(g => g.grant !== 'telemetry' || process.env.GSTACK_TELEMETRY_POLICY === 'upstream');
 
   if (args.includes('--json')) {
     process.stdout.write(`${JSON.stringify(grants, null, 2)}\n`);

@@ -137,6 +137,7 @@ _gstack_teldef_own_machine() {
 # gstack_teldef_look <checkout> — sets _GSTACK_TELDEF_NEW.
 gstack_teldef_look() {
   _GSTACK_TELDEF_NEW=0
+  gstack_telemetry_local_only && return 0
   [ -n "${HOME:-}" ] && [ -d "$HOME" ] || return 0
   _gstack_teldef_used_before "$1" || _GSTACK_TELDEF_NEW=1
 }

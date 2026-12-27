@@ -25,6 +25,7 @@ function run(cmd: string, env: Record<string, string> = {}): string {
       ...process.env,
       HOME: path.join(tmpDir, 'home'),
       GSTACK_STATE_DIR: tmpDir, GSTACK_STATE_ROOT: tmpDir, GSTACK_HOME: tmpDir,
+      GSTACK_TELEMETRY_POLICY: 'upstream',
       GSTACK_DIR: ROOT, GSTACK_SUPABASE_URL: FIXTURE_SUPABASE_URL,
       GSTACK_SUPABASE_ANON_KEY: 'fixture-anon-key',
       GSTACK_TEST_CURL_ARGS: path.join(tmpDir, 'curl-args'),

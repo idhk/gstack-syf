@@ -12,6 +12,11 @@ set -uo pipefail
 
 GSTACK_DIR="${GSTACK_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 
+if [ "${GSTACK_TELEMETRY_POLICY:-}" != upstream ]; then
+  echo "Community statistics are disabled. For local analytics, run gstack-analytics."
+  exit 0
+fi
+
 # Egress receipt helpers (_receipted_curl): fail-open for read-only stats.
 . "$GSTACK_DIR/bin/gstack-egress-lib.sh"
 

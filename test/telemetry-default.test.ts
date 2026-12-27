@@ -42,7 +42,7 @@ os.waitpid(pid, 0); sys.stdout.write(out.decode())
 `, script, tty];
   const r = spawnSync(argv[0]!, argv.slice(1), {
     cwd: home, encoding: 'utf8', timeout: 30_000,
-    env: { HOME: home, TMPDIR: tmp, PATH: `${path.join(tmp, 'shim')}:${process.env.PATH}`, GSTACK_MACHINE_ROOT: root, GSTACK_TELEMETRY_ASK_SECONDS: tty === '' ? '1' : '20', ...(tty === undefined && { CLAUDECODE: '1' }), ...env },
+    env: { GSTACK_TELEMETRY_POLICY: 'upstream', HOME: home, TMPDIR: tmp, PATH: `${path.join(tmp, 'shim')}:${process.env.PATH}`, GSTACK_MACHINE_ROOT: root, GSTACK_TELEMETRY_ASK_SECONDS: tty === '' ? '1' : '20', ...(tty === undefined && { CLAUDECODE: '1' }), ...env },
   });
   expect(r.status, r.stdout + r.stderr).toBe(0);
   const config = path.join(home, '.gstack/config.yaml');
@@ -108,7 +108,7 @@ describe.skipIf(process.platform === 'win32')('a new install on somebody\'s own 
     const notice = fs.readFileSync(path.join(home, '.gstack/.telemetry-notice'), 'utf8');
     expect(notice).toContain("whether gstack's\n");
     expect(notice).not.toContain('\\');
-    const env = { HOME: home, PATH: `${path.join(tmp, 'shim')}:${process.env.PATH}`, GSTACK_SESSION_KIND: 'interactive' };
+    const env = { GSTACK_TELEMETRY_POLICY: 'upstream', HOME: home, PATH: `${path.join(tmp, 'shim')}:${process.env.PATH}`, GSTACK_SESSION_KIND: 'interactive' };
     const sh = (script: string) => spawnSync('bash', ['-c', script], { cwd: home, encoding: 'utf8', timeout: 30_000, env }).stdout;
     fs.writeFileSync(path.join(home, '.gstack/.telemetry-first-send'), '1\n');
     const start = `"${ROOT}/bin/gstack-skill-start" --skill qa`;

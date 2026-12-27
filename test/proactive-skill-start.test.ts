@@ -54,6 +54,7 @@ function runStart(script: string, state: string, cwd = tmpHome): string {
     cwd,
     timeoutMs: 30_000,
     env: {
+      GSTACK_TELEMETRY_POLICY: 'upstream',
       PATH: process.env.PATH,
       // An interactive session: CI sets CI/GITHUB_ACTIONS, which gstack-session-kind reads
       // as headless, and headless skips first-task detection, so the tips never fire there.

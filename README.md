@@ -1,5 +1,7 @@
 # gstack
 
+> **IDHK fork** — [Local-only telemetry](plugins/idhk-local-telemetry/README.md) is on by default in this checkout. Run `./setup` here to keep it. The upstream install link below installs a different build with its own privacy defaults.
+
 **gstack is a set of commands for your coding agent. One questions your idea before you build it, one reviews your changes, and one opens a pull request that says what was checked.**
 
 It's for people who build with Claude Code, Codex CLI or [another coding agent](docs/hosts.md). It's free and MIT-licensed, made by [Garry Tan](https://x.com/garrytan), President & CEO of [Y Combinator](https://www.ycombinator.com/).
@@ -119,6 +121,8 @@ Use /browse from gstack for all web browsing. Never use mcp__claude-in-chrome__*
 Run `~/.claude/skills/gstack/bin/gstack-doctor`. It's free and prints a fix for each problem it finds. On other agents, `./setup --status` prints its path. Every message is explained in [troubleshooting](docs/troubleshooting.md).
 
 ## Privacy
+
+In this fork, [the IDHK policy](plugins/idhk-local-telemetry/README.md) keeps usage logs local. The following defaults describe upstream mode.
 
 A new install counts how gstack is used, without your name or an ID for you or your computer. Setup tells you before anything is sent, asks first in Europe, and `gstack-config set telemetry off` turns it off. If you already had gstack, your setting stays as it was. When another model gives a second look, your code or plan goes to Codex or Claude Code under your own login. One setting turns that off. [Details](docs/privacy.md).
 

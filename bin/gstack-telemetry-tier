@@ -42,6 +42,7 @@ fi
 . "$(dirname "$0")/gstack-state-root.sh" 2>/dev/null || { echo off; exit 0; }
 if gstack_telemetry_muted; then echo off; exit 0; fi
 if [ "${1:-}" = "--send" ]; then
+  if gstack_telemetry_local_only; then echo off; exit 0; fi
   gstack_telemetry_wait_select
   if [ -n "$_gstack_tel_wait" ] && [ "$(date +%s)" -lt "$_gstack_tel_wait" ]; then echo off; exit 0; fi
 fi

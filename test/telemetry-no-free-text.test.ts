@@ -21,6 +21,7 @@ function run(cmd: string, extra: Record<string, string> = {}): string {
     cwd: tmp,
     env: {
       ...process.env as Record<string, string>,
+      GSTACK_TELEMETRY_POLICY: 'upstream',
       HOME: path.join(tmp, 'home'), GSTACK_HOME: tmp, GSTACK_STATE_ROOT: tmp, GSTACK_STATE_DIR: tmp,
       GSTACK_DIR: ROOT, GSTACK_SUPABASE_URL: 'https://telemetry.fixture.invalid', GSTACK_SUPABASE_ANON_KEY: 'fixture',
       GSTACK_SESSION_KIND: 'interactive', CI: '', GSTACK_TELEMETRY_SOURCE: '', EVALS_RUN_ID: '', GSTACK_EVAL_DIR: '',

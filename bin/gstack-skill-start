@@ -263,6 +263,7 @@ echo "LAKE_INTRO: $_LAKE_SEEN"
 if [ "$_CFG_LOADED" = "1" ]; then _TEL="${_gstack_cfg_b_telemetry:-off}"
 else _TEL=$("$_BIN/gstack-config" get telemetry 2>/dev/null || true); fi
 _TEL_PROMPTED="no"; [ -f "$_GH/.telemetry-prompted" ] && _TEL_PROMPTED="yes"
+gstack_telemetry_local_only && _TEL_PROMPTED="yes"
 # DO_NOT_TRACK already answered the question below.
 if gstack_telemetry_muted; then _TEL=off; _TEL_PROMPTED="yes"; fi
 _LEASE_RC=0
@@ -721,7 +722,7 @@ EOI
 fi
 
 # Setup's notice that usage counts are on, until the agent says it was shown (bin/gstack-telemetry-default.sh).
-if [ "$_SESSION_KIND" = "interactive" ] && [ "${_TEL:-off}" != "off" ] && [ -f "$_GH/.telemetry-notice" ]; then
+if ! gstack_telemetry_local_only && [ "$_SESSION_KIND" = "interactive" ] && [ "${_TEL:-off}" != "off" ] && [ -f "$_GH/.telemetry-notice" ]; then
   _emit_block telemetry-notice <<EOI
 Show the user this notice, word for word, then continue with their task:
 
@@ -732,7 +733,9 @@ EOI
 fi
 
 # Proactive-suggestions opt-in (interactive; a stored off answered it above).
-if [ "$_PROACTIVE_PROMPTED" = "no" ] && [ "$_TEL_PROMPTED" = "yes" ]; then
+_PROACTIVE_READY="$_TEL_PROMPTED"
+gstack_telemetry_local_only && _PROACTIVE_READY="$_LAKE_SEEN"
+if [ "$_PROACTIVE_PROMPTED" = "no" ] && [ "$_PROACTIVE_READY" = "yes" ]; then
   _emit_block proactive-prompt <<EOI
 Ask once:
 

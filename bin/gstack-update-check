@@ -447,7 +447,7 @@ if [ "${_gstack_cfg_batch_loaded:-0}" = "1" ]; then
 else
   _TEL_TIER="$("$GSTACK_DIR/bin/gstack-config" get telemetry 2>/dev/null || true)"
 fi
-if [ -n "$_SUPA_URL" ] && [ -n "$_SUPA_KEY" ] && [[ "$_TEL_TIER" == anonymous || "$_TEL_TIER" == community ]] \
+if ! gstack_telemetry_local_only && [ -n "$_SUPA_URL" ] && [ -n "$_SUPA_KEY" ] && [[ "$_TEL_TIER" == anonymous || "$_TEL_TIER" == community ]] \
   && [ "$("$GSTACK_DIR/bin/gstack-telemetry-tier" --send 2>/dev/null || echo off)" != off ]; then
   _OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
   # Receipted (fail-open) and fully backgrounded: the receipt write happens

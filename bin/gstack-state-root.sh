@@ -151,6 +151,12 @@ gstack_telemetry_wait_select() {
   return 0
 }
 
+# IDHK policy (plugins/idhk-local-telemetry). A saved logging tier never
+# authorizes network use. Only an explicit process-level opt-out does.
+gstack_telemetry_local_only() {
+  [ "${GSTACK_TELEMETRY_POLICY:-}" != upstream ]
+}
+
 # gstack_telemetry_muted — true when no use may be logged or sent whatever the
 # saved setting says: DO_NOT_TRACK is set, or this is CI or an eval run and the
 # install switched usage counts on itself, so nobody chose them for this run.

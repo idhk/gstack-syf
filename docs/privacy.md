@@ -1,5 +1,7 @@
 # Privacy & Telemetry
 
+> The [IDHK policy](../plugins/idhk-local-telemetry/README.md) disables remote telemetry by default in this fork. The usage-count defaults below apply only in upstream mode. Version checks and external reviews have separate controls.
+
 New installs of gstack send anonymous usage counts by default; nobody who had
 gstack before was switched on. Three kinds of network traffic exist, and each
 has its own switch.

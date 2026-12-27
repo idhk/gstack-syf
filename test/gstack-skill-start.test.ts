@@ -38,6 +38,7 @@ function runStart(args: string[] = [], env: Record<string, string> = {}): string
     encoding: 'utf-8',
     cwd: tmpHome, // no CLAUDE.md/AGENTS.md, not the repo — routing detection stays cold
     env: {
+      GSTACK_TELEMETRY_POLICY: 'upstream',
       PATH: process.env.PATH!,
       HOME: tmpHome,
       GSTACK_HOME: tmpGstackHome,

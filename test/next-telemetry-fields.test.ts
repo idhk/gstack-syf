@@ -14,6 +14,7 @@ let tmp: string;
 function env(extra: Record<string, string> = {}): Record<string, string> {
   return {
     ...process.env as Record<string, string>,
+    GSTACK_TELEMETRY_POLICY: 'upstream',
     HOME: path.join(tmp, 'home'), GSTACK_HOME: tmp, GSTACK_STATE_ROOT: tmp, GSTACK_STATE_DIR: tmp,
     GSTACK_DIR: ROOT, GSTACK_SUPABASE_URL: 'https://telemetry.fixture.invalid', GSTACK_SUPABASE_ANON_KEY: 'fixture',
     GSTACK_TEST_BLOCK_LIVE_TELEMETRY: '1', GSTACK_SESSION_KIND: 'interactive',

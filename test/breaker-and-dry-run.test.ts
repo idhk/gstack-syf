@@ -627,6 +627,7 @@ describe('GSTACK_DRY_RUN=1 side-effect guards on ship-release, ship-queue, and t
 
     const telEnv = {
       GSTACK_DIR: ROOT,
+      GSTACK_TELEMETRY_POLICY: 'upstream',
       GSTACK_SUPABASE_URL: 'https://telemetry.fixture.invalid',
       GSTACK_SUPABASE_ANON_KEY: 'fixture-anon-key',
       GSTACK_TEST_CURL_LOG: curlLog,

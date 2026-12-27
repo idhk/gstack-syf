@@ -17,7 +17,7 @@ function run(cmd: string, extra: Record<string, string> = {}): string {
   const r = spawnSync('bash', ['-c', `{ ${cmd}\n} 2>&1 9>&1 | cat; exit "\${PIPESTATUS[0]}"`], {
     cwd: home, encoding: 'utf8', timeout: 30_000,
     env: {
-      HOME: home, TMPDIR: home, PATH: `${path.join(home, 'shim')}:${process.env.PATH}`, GSTACK_SESSION_KIND: 'interactive',
+      GSTACK_TELEMETRY_POLICY: 'upstream', HOME: home, TMPDIR: home, PATH: `${path.join(home, 'shim')}:${process.env.PATH}`, GSTACK_SESSION_KIND: 'interactive',
       GSTACK_DIR: ROOT, GSTACK_SUPABASE_URL: 'https://collector.fixture.invalid', GSTACK_SUPABASE_ANON_KEY: 'k',
       GSTACK_REMOTE_URL: 'https://version.fixture.invalid/VERSION', SENT: path.join(home, 'sent'), ...extra,
     },
