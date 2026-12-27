@@ -7,7 +7,6 @@
  */
 import { RELEASE_RESULT_CODES } from './result-codes-release';
 import { CAPY_RESULT_CODES } from './result-codes-capy';
-import { BUDGET_RESULT_CODES } from './result-codes-budget';
 import { EVAL_RESULT_CODES } from './result-codes-eval';
 import { PLAN_RESULT_CODES } from './result-codes-plan';
 import { AUTOPLAN_RESULT_CODES } from './result-codes-autoplan';
@@ -102,21 +101,6 @@ export const RESULT_CODES = {
     summary: 'a required phase or one of its voices has no terminal outcome or no bound output file',
     fix: 'finish the phase; a missing voice is missing coverage, never N/A by default',
   },
-  ARTIFACT_GUARD_LINE_MISSING: {
-    anchor: 'artifact-guard-line-missing', doc: 'crew/docs/troubleshooting.md',
-    summary: 'an unattended run’s review-record.md does not state whether the publication guard was enforced',
-    fix: 'start the run through gstack-skill-start so its GUARD_ENFORCED or GUARD_NOT_INSTALLED line is recorded',
-  },
-  GUARD_NOT_INSTALLED: {
-    anchor: 'guard-not-installed', doc: 'crew/docs/troubleshooting.md',
-    summary: 'this host does not execute the autoplan publication hook, so phase publication order is unverified',
-    fix: 'nothing to do on this host; the run record carries this line, and the snapshot hashes per phase stand in for the guard',
-  },
-  REVIEW_STATUS_MISMATCH: {
-    anchor: 'review-status-mismatch', doc: 'crew/docs/troubleshooting.md',
-    summary: 'the review-log row claims a status or count that its findings file contradicts',
-    fix: 'log through `--findings <file>` and let the row be derived; fix the findings file, not the claim',
-  },
   GATE_REV_STALE: {
     anchor: 'gate-rev-stale', doc: 'crew/docs/troubleshooting.md',
     summary: 'the reply answers an older revision of the gate list',
@@ -178,7 +162,7 @@ export const RESULT_CODES = {
     summary: 'setup tried to move an install made before v1.91.231.0 to production-only dependencies, the production install failed, and setup put the full install back',
     fix: 'read the cause on the warning line (offline, proxy, disk full), fix it, then re-run ./setup; the full install keeps working meanwhile',
   },
-  // C-stamp (plan C1, C2, C3, C5, C7): ship policy, restamp, tree receipt, ship receipt.
+  // C-stamp (plan C1, C2, C3, C5, C7): ship policy, restamp, tree receipt.
   POLICY_SOURCE_UNAVAILABLE: {
     anchor: 'policy-source-unavailable', doc: 'crew/docs/troubleshooting.md',
     summary: 'policy source unavailable: origin/<base> is not a resolvable commit, or a pin file committed on it cannot be read, so the reviewed .gstack/ship-policy.json cannot be read',
@@ -202,7 +186,7 @@ export const RESULT_CODES = {
   REPO_COMMANDS_NOT_ALLOWED: {
     anchor: 'repo-commands-not-allowed', doc: 'crew/docs/troubleshooting.md',
     summary: 'repo commands not executed: the policy declares commands and this invocation did not opt in',
-    fix: 'pass --allow-repo-commands (what /ship does), or run without the release tool',
+    fix: 'pass --allow-repo-commands, or run without the release tool',
   },
   QUEUE_STALE: {
     anchor: 'queue-stale', doc: 'crew/docs/troubleshooting.md',
@@ -217,7 +201,7 @@ export const RESULT_CODES = {
   RESTAMP_MERGE_CONFLICT: {
     anchor: 'restamp-merge-conflict', doc: 'crew/docs/troubleshooting.md',
     summary: 'the gate-ahead merge of the branch and its predecessor conflicts; nothing written',
-    fix: 'merge the predecessor into the branch under /ship Step 3’s conflict rules, then run --after again',
+    fix: 'merge the predecessor into the branch, then run --after again',
   },
   RESTAMP_RELEASE_TOOL_FAILED: {
     anchor: 'restamp-release-tool-failed', doc: 'crew/docs/troubleshooting.md',
@@ -278,16 +262,6 @@ export const RESULT_CODES = {
     anchor: 'history-policy-violation', doc: 'crew/docs/troubleshooting.md',
     summary: 'the policy says history: merge-only and the plan squashes, rebases or rewrites the branch',
     fix: 'merge the base branch instead (git merge origin/<base>) and keep every commit',
-  },
-  RECEIPT_MISSING: {
-    anchor: 'receipt-missing', doc: 'crew/docs/troubleshooting.md',
-    summary: 'no ```gstack-ship-receipt``` block was found in the PR body',
-    fix: 'write it with `gstack-ship-receipt write ... --pr <n>` (/ship Step 18) before reading it',
-  },
-  RECEIPT_INVALID: {
-    anchor: 'receipt-invalid', doc: 'crew/docs/troubleshooting.md',
-    summary: 'the ship receipt block does not validate against the ship-receipt schema',
-    fix: 'regenerate it with `gstack-ship-receipt write`; never hand-edit the block',
   },
   // B-runner (gstack-autoplan, gstack-outside-voice, lib/spend-ledger.ts).
   EXECUTION_UNKNOWN: {
@@ -421,21 +395,6 @@ export const RESULT_CODES = {
     anchor: 'pregate-remote-uncleared', doc: 'crew/docs/troubleshooting.md',
     summary: 'a requires-remote lane obligation (a platform lane this machine cannot run) has no matching receipt',
     fix: 'dispatch the named workflow job, then pass its run id with `gstack-pregate clear --remote <workflow/job> --run-url <url>` (or an evidence bundle lane) before publishing',
-  },
-  ISSUE_UNREADABLE: {
-    anchor: 'issue-unreadable', doc: 'crew/docs/troubleshooting.md',
-    summary: 'an issue a closure trailer or --issue names could not be read through gstack-issue-guard, so its link is Refs, never Fixes',
-    fix: 'check `gh auth status` and the issue number; rerun gstack-issue-links once the issue reads',
-  },
-  ISSUE_LOOKUP_FAILED: {
-    anchor: 'issue-lookup-failed', doc: 'crew/docs/troubleshooting.md',
-    summary: 'gstack-issue-links could not read the repository, this PR\'s author, the open PRs closing a fixed issue, or the flake issues naming a CI run, so Related or Flake lines may be missing or list the owner\'s own PRs',
-    fix: 'check `gh auth status` and the repository (`--repo <owner/repo>`), pass `--author <login>` when gh runs as an app, then rerun gstack-issue-links; report the gap in the handoff if it still fails',
-  },
-  ISSUE_LINKS_MISSING: {
-    anchor: 'issue-links-missing', doc: 'crew/docs/troubleshooting.md',
-    summary: 'the PR body lacks a line gstack-issue-links wrote to issues.json, so the body and the ship receipt would disagree about what the PR closes or relates to',
-    fix: 'paste every line gstack-issue-links printed under `## Issues` in the body, then rerun gstack-ship-receipt write; nothing was written',
   },
   // PR E (multi-agent wave): gstack-eval-plan, gstack-lane-check, gstack-evidence verify,
   // gstack-owner-brief, gstack-contributor-mode, gstack-banned-terms.
@@ -677,8 +636,8 @@ export const RESULT_CODES = {
   },
   EVAL_MODEL_OLD_GENERATION: {
     anchor: 'eval-model-old-generation', doc: 'crew/docs/troubleshooting.md',
-    summary: 'an arm, judge, reader or simulator is gpt-4o or a model lib/pricing.ts marks superseded_by (R116), or an arm is not the newest id of a family the eval model rules order newest first',
-    fix: 'use the replacement the MODEL_GENERATION or EVAL_MODEL line names; a competitor system tested as its vendor ships it declares its built-in model with a vendor-default: line in ## Models; or reorder families in .gstack/eval-models.json in a reviewed PR',
+    summary: 'an arm, judge, reader, simulator or price-gate call row is gpt-4o or a model lib/pricing.ts marks superseded_by (R116), or an arm is not the newest id of a family the eval model rules order newest first',
+    fix: 'use the replacement the MODEL_GENERATION or EVAL_MODEL line names; a study preregistered before 2026-12-23 passes its plan with --prereg <file>; or reorder families in .gstack/eval-models.json in a reviewed PR',
   },
   EVAL_MODEL_GENERATION_UNRESOLVED: {
     anchor: 'eval-model-generation-unresolved', doc: 'crew/docs/troubleshooting.md',
@@ -758,7 +717,6 @@ export const RESULT_CODES = {
   },
   ...RELEASE_RESULT_CODES,
   ...CAPY_RESULT_CODES,
-  ...BUDGET_RESULT_CODES,
   ...EVAL_RESULT_CODES,
   ...PLAN_RESULT_CODES,
   ...AUTOPLAN_RESULT_CODES,

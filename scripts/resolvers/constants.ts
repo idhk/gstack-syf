@@ -4,7 +4,7 @@ import { DESIGN_SLOP_CATALOG } from '../../lib/design-catalog';
 import { newestModel } from '../../lib/model-families';
 
 /**
- * gstack's AI slop anti-patterns — shared between DESIGN_METHODOLOGY and DESIGN_HARD_RULES.
+ * gstack's AI slop anti-patterns — rendered into DESIGN_HARD_RULES.
  *
  * Derived from the typed catalog in lib/design-catalog.ts: the 11 entries flagged
  * `legacyBlacklist`, prose verbatim, in catalog order. Overused fonts live there
@@ -112,7 +112,7 @@ _CODEX_SANDBOX_MODE=$(echo "$_CODEX_OUT" | sed -n 's/^CODEX_SANDBOX: //p')`;
 /**
  * Shared Codex error handling block for resolver output.
  * Used by ADVERSARIAL_STEP, CODEX_PLAN_REVIEW, CODEX_SECOND_OPINION,
- * DESIGN_OUTSIDE_VOICES, DESIGN_REVIEW_LITE, DESIGN_SKETCH.
+ * DESIGN_OUTSIDE_VOICES, DESIGN_SKETCH.
  */
 export function codexErrorHandling(feature: string): string {
   return `**Error handling:** All errors are non-blocking — the ${feature} is informational.
@@ -162,14 +162,14 @@ export const GSTACK_NO_VOICE_SHELL_COND = `{ case "$(printf '%s' "\${GSTACK_NO_V
 /** POSIX shell predicate matching isOfflineEnv() / gstack-codex-probe: trims ASCII control whitespace across newlines, lowercases, and treats anything except "", 0, false, off, no as offline. */
 export const GSTACK_OFFLINE_SHELL_COND = `case "$(printf '%s' "\${GSTACK_OFFLINE:-}" | tr '\\r\\n\\t\\v\\f' '     ' | tr '[:upper:]' '[:lower:]' | sed 's/^ *//;s/ *$//')" in ""|0|false|off|no) false ;; *) true ;; esac`;
 
-export function codexPreflight(opts: { modeVar?: string; disabledBehavior: 'skip-all' | 'codex-only'; nativeReview?: boolean; role?: boolean; nativeDispatched?: boolean; nativePassName?: string; nativeInlineSmallLowRisk?: boolean }): string {
+export function codexPreflight(opts: { modeVar?: string; disabledBehavior: 'skip-all' | 'codex-only'; nativeReview?: boolean; role?: boolean; nativePassName?: string; redTeam?: string }): string {
   const m = opts.modeVar ?? '_CODEX_MODE';
   const passName = opts.nativePassName ?? 'adversarial';
-  const disabledLine = opts.disabledBehavior === 'codex-only'
-    ? (opts.nativeDispatched ? `Skip the Codex passes only; the Claude ${passName} subagent below still follows its DISPATCH line. Print: "Codex passes skipped (codex_reviews disabled)."` : opts.nativeInlineSmallLowRisk ? `Skip the Codex passes only; the Claude ${passName} below STILL runs (inline in the main thread by default, or as a subagent on --army/--deep opt-in). Print: "Codex passes skipped (codex_reviews disabled) — running Claude ${passName} only."` : `Skip the Codex passes only; the Claude ${passName} subagent below STILL runs (it is free and fast). Print: "Codex passes skipped (codex_reviews disabled) — running Claude ${passName} only."`)
+  const disabledLine = opts.redTeam ? `Skip the outside voice. The ${opts.redTeam} still runs. Print: "Codex passes skipped (codex_reviews disabled)."` : opts.disabledBehavior === 'codex-only'
+    ? `Skip the Codex passes only; the Claude ${passName} subagent below STILL runs (it is free and fast). Print: "Codex passes skipped (codex_reviews disabled) — running Claude ${passName} only."`
     : 'Skip this section entirely; do NOT fall back to a Claude subagent — disabled means no extra review step. Print: "Codex review skipped (codex_reviews disabled). Re-enable: `gstack-config set codex_reviews enabled`."';
-  const nativeRoute = opts.disabledBehavior === 'codex-only'
-    ? (opts.nativeDispatched ? `The Claude ${passName} pass follows its own DISPATCH line.` : `Keep the required Claude ${passName} pass; do not dispatch a duplicate.`)
+  const nativeRoute = opts.redTeam ? `The ${opts.redTeam} still runs.` : opts.disabledBehavior === 'codex-only'
+    ? `Keep the required Claude ${passName} pass; do not dispatch a duplicate.`
     : 'Fall back to the Claude subagent path.';
   return `\`\`\`bash
 # Codex preflight: the probe runs as a command, so any shell works.
@@ -234,20 +234,9 @@ Branch on the echoed \`CODEX_MODE\`:
 Plan-review readiness probes the [policy](https://github.com/garrytan/gstack/blob/main/docs/model-policy.md) model. Relay its diagnostics; never infer quota from the review block's exit status.` : ''}`;
 }
 
-/**
- * Canonical foreground-dispatch guidance (#497 → #2440 → a third recurrence at
- * a /gstack-ship documentation dispatch). Claude Code v2.1.198 made Agent-tool subagents run in the
- * BACKGROUND by default; a synchronous dispatch site must pass the flag
- * explicitly or the parent waits on output that never arrives. Rendered via
- * {{FOREGROUND_DISPATCH_NOTE}} in section templates; resolver sites may
- * interpolate it directly. Same name as the placeholder for grep-ability.
- */
 /** The Claude Code release that flipped Agent-tool subagents to background-by-default (#497/#2440 class). Interpolated at every RESOLVER site — grep 'Claude Code v2.1' when bumping. */
 export const CC_BACKGROUND_DEFAULT_SINCE = 'Claude Code v2.1.198';
 /** Claude Code's fork-subagent schema has no run_in_background, so every foreground request is conditional (CEO-20). */
 export const FOREGROUND_IF_AVAILABLE = '`run_in_background: false` when available';
 /** The recovery when a requested foreground dispatch still ran in the background. */
 export const BACKGROUND_RECOVERY = 'A launch receipt means it went background: await its completion notice.';
-
-export const FOREGROUND_DISPATCH_NOTE =
-  `**Foreground required:** pass ${FOREGROUND_IF_AVAILABLE} on the Agent call — subagents run in the background by default since ${CC_BACKGROUND_DEFAULT_SINCE}, so omitting an available flag gives a background run. ${BACKGROUND_RECOVERY} Dispatch through the Agent tool only: invoking the target as a Skill, or executing its workflow inline in your own context, forfeits the fresh-context isolation this dispatch exists for, even though the skill may appear in your available-skills list. (Where a step defines an inline fallback, it applies only after a dispatched subagent has failed.)`;

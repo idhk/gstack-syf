@@ -11,11 +11,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { EXIT, attributionCallout, mergeBodySections, runPost, type PostEnv } from "../lib/gstack-post";
-import { extractReceipt, orderReceipt, placeReceipt, receiptRuns, receiptSummaryLine } from "../lib/ship-receipt";
-import { runReceiptFields, type RunEvidence } from "../lib/run-evidence";
+import { extractReceipt, placeReceipt, receiptRuns } from "../lib/ship-receipt";
 import type { ShipReceipt } from "../lib/headless-artifacts";
 import { foldSections, unfoldSections } from "../lib/pr-body-shape";
 import { buildRow, renderRecord, type ApprovalRow, type StoreLocation } from "../lib/approval-record";
+
+const orderReceipt = (receipt: Partial<ShipReceipt>): ShipReceipt => receipt as ShipReceipt;
 
 interface Call { cmd: string; args: string[]; input?: string }
 
@@ -131,6 +132,13 @@ describe("gstack-post owns the redaction scan", () => {
     const g = fakeEnv({ files: { "/b": `see key ${AWS}\n` } });
     expect(run(["pr-comment", "1", "--body-file", "/b", "--confirm", "0".repeat(24)], g)).toBe(EXIT.refused);
     expect([...f.posts(), ...g.posts()]).toEqual([]);
+  });
+
+  test("a new issue holding an email, a phone number or confidential wording is not filed until the user confirms", () => {
+    const f = fakeEnv({ files: { "/t": "Export job", "/b": "Ping jane.roe@acme-corp.io, phone +14155552671\nCONFIDENTIAL: ships in Q4.\n" }, visibility: "public" });
+    expect(run(["issue-create", "--title-file", "/t", "--body-file", "/b"], f)).toBe(EXIT.confirm);
+    for (const rule of ["pii.email", "pii.phone.e164", "legal.nda_marker"]) expect(f.stdout()).toContain(`RULE: ${rule} LINE:`);
+    expect(f.posts()).toEqual([]);
   });
 
   test("MEDIUM posts nothing until the caller confirms with the token for those bytes", () => {
@@ -351,62 +359,6 @@ describe("gstack-post owns the redaction scan", () => {
       ["malformed JSON block", forgedRun(JSON.stringify(valid, null, 2).replace(/\n}$/, ",\n}")), "14155552671"],
       ["unclosed block", forgedRun(JSON.stringify(valid, null, 2)).replace(/\n```\n$/, "\n"), "14155552671"],
     );
-    for (const [name, text, needle] of holds) {
-      const { code, phones, f } = post(text);
-      expect([name, phones, code]).toEqual([name, [`RULE: pii.phone.e164 LINE: ${lineOf(foldSections(text), needle)} PART: body`], EXIT.confirm]);
-      expect(f.posts()).toEqual([]);
-    }
-  });
-
-  // Value: protects=/ship's own receipt posts through pr-body without a pii.phone.e164 confirmation (gstack#4480): the writer-rendered block's
-  //   run field holding a gstack-skill-start session id (<pid>-<epoch>-<8 hex>), its pregate and requires_remote values naming all-digit 12-hex
-  //   shas, and the SHIP_RECEIPT:, CI_CARRY:, PREGATE: and READY_RECEIPT: lines the writers print (heads=, carried_from=, base_red=,
-  //   ci_carried=<lane>:<run>/<attempt>), while a phone number in prose, in a non-receipt code block, in another field, in a field holding another
-  //   shape, on a line without a receipt prefix or in a hand-written block still needs one; fails_when=every /ship body post with a 7-digit pid or
-  //   an all-digit head prefix needs --confirm, or the exemption reaches past those exact values; why_new=the GST-2047 test covers only run-id
-  //   fields, and the receipt lines' sha fields after heads=, carried_from= and base_red= were never allowlisted; seam=fake run; no_claim=real gh
-  test("a ship receipt's session id, its sha fields and the receipt lines /ship prints are not phone numbers; a phone number anywhere else still is", () => {
-    const HEAD = "2294465066182c2f99d64ba0016213463aaa0c14";
-    const carry = "remote-gate tree=704992822996 tests=37713 skipped=105 " + runReceiptFields([{ run_id: 44231639842, run_attempt: 1, profile: "ci-reuse/free-tests", head_sha: HEAD } as RunEvidence], new Date("2026-11-18T03:48:28.588Z"));
-    const receipt = (extra: Partial<ShipReceipt> = {}) => orderReceipt({
-      schema_version: 1, pr: 4480, head: HEAD, base: "main", run: "1234567-1794900000-0a1b2c3d",
-      pregate: "requires-remote cleared @704992822996 (8 checks, current for 229446506618)",
-      requires_remote: [`pregate.json/remote_gate: ${carry}`],
-      ci_carried: [{ lane: "free-tests", run: 44231639842, attempt: 1, tree: "704992822996ab" }],
-      ...extra,
-    });
-    const summary = receiptSummaryLine({ ...receipt(), predecessor: "381726354901aa", carry: { from: "381726354901ffee" }, base_red: { base: "381726354901ffee" }, ci_carried: [{ lane: "free-tests", run: 44231639842, attempt: 1, tree: "t" }, { lane: "windows-smoke", run: 44231645300, attempt: 2, tree: "t" }] } as ShipReceipt);
-    const lines = [summary, `CI_CARRY: accepted ${carry}`, `- CI_CARRY: cleared pregate.json/remote_gate ${carry}`, "PREGATE: requires-remote tree=704992822996 head=229446506618 checks=8 of 8", "READY_RECEIPT: .gstack/ready/acme-widget/4480-229446506618.json (ok)"];
-    expect(summary).toContain("carried_from=381726354901 ci_carried=free-tests:44231639842/1,windows-smoke:44231645300/2 base_red=381726354901");
-    const body = (r: ShipReceipt, prose = "Narrows one false positive.") => placeReceipt(`## What changed\n\n${prose}\n`, r);
-    const post = (text: string) => {
-      const f = fakeEnv({ files: { "/b": text }, visibility: "public" });
-      return { code: run(["pr-body", "4480", "--replace", "--body-file", "/b"], f), phones: f.stdout().split("\n").filter(l => l.startsWith("RULE: pii.phone.e164 ")), f };
-    };
-    const lineOf = (text: string, needle: string) => text.split("\n").findIndex(l => l.includes(needle)) + 1;
-
-    for (const text of [body(receipt()), body(receipt(), lines.join("\n"))]) {
-      expect(extractReceipt(text)).toMatchObject({ found: true, errors: [] });
-      const { code, phones, f } = post(text);
-      expect([phones, code]).toEqual([[], EXIT.posted]);
-      expect(f.posts()).toHaveLength(1);
-    }
-
-    const holds: Array<[string, string, string]> = [
-      ["E.164 in prose", body(receipt(), "Call +14155552671 for the on-call."), "+14155552671"],
-      ["a session id in a json code block", body(receipt(), '```json\n{ "run": "1234567-1794900000-0a1b2c3d" }\n```'), '{ "run": "1234567'],
-      ["a number in a plain code block", body(receipt(), "```\ncall 14155552671\n```"), "call 14155552671"],
-      ["heads= on a line without a receipt prefix", body(receipt(), "heads=229446506618 ran"), "heads=229446506618"],
-      ["a phone on a receipt line", body(receipt(), "CI_CARRY: none (call +1 415 555 0123)"), "CI_CARRY: none"],
-      ["a 10-digit ci_carried run on a receipt line", body(receipt(), "SHIP_RECEIPT: pr=4480 ci_carried=free-tests:4155552671/1"), "SHIP_RECEIPT: pr=4480 ci_carried"],
-      ["a receipt line inside a plain code block", body(receipt(), "```text\nSHIP_RECEIPT: pr=4480 ci_carried=phone:14155552671/1\n```"), "SHIP_RECEIPT: pr=4480 ci_carried=phone"],
-      ["a receipt line inside a tilde code block", body(receipt(), "~~~\nCI_CARRY: accepted heads=229446506618\n~~~"), "CI_CARRY: accepted heads"],
-      ["a session id in the thread field", body(receipt({ thread: "1234567-1794900000-0a1b2c3d" })), '"thread": "1234567'],
-      ["a phone in the run field", body(receipt({ run: "+14155552671" })), '"run": "+14155552671"'],
-      ["a session id without its random suffix", body(receipt({ run: "1234567-1794900000" })), '"run": "1234567-1794900000"'],
-      ["a phone in the pregate field", body(receipt({ pregate: "requires-remote cleared, call 415-555-0100" })), "call 415-555-0100"],
-    ];
-    holds.push(["hand-written one-line block", "## What changed\n\nOne fix.\n\n```gstack-ship-receipt\n" + JSON.stringify(receipt({ pregate: undefined, requires_remote: undefined, ci_carried: undefined })) + "\n```\n", '"run":"1234567']);
     for (const [name, text, needle] of holds) {
       const { code, phones, f } = post(text);
       expect([name, phones, code]).toEqual([name, [`RULE: pii.phone.e164 LINE: ${lineOf(foldSections(text), needle)} PART: body`], EXIT.confirm]);
@@ -1076,6 +1028,15 @@ describe("gstack-post keeps the Agent notes section last", () => {
     expect(first.body.replace(RUNS_AAAA, "")).toBe(composed("bbbb", ex));
   });
 
+  test("notes that bring no receipt and no runs block keep the ones on the pull request, so an owner's earlier stop stays readable", () => {
+    const stop = "```gstack-receipt-runs\n" + JSON.stringify({ head: "aaaa", mark: "stop", reason: "owner said wait" }) + "\n```";
+    const next = "Opening sentence.\n\n## Summary\n\nnew\n\n" + NOTES("Gate edits: none detected");
+    const m = mergeBodySections("Opening sentence.\n\n## Summary\n\nold\n\n" + NOTES(stop), next);
+    expect(receiptRuns(m.body).map(r => r.reason)).toEqual(["owner said wait"]);
+    expect(m.body.trimEnd().endsWith("</details>")).toBe(true);
+    expect(mergeBodySections(m.body, next).body).toBe(m.body);
+  });
+
   // Value: protects=a partial post keeps the current notes and they stay last, above a Capy badge that ends the body; fails_when=a new section is
   // appended after the notes or the badge moves above them; why_new=the notes section is new; seam=none; no_claim=the gh round trip
   test("a partial post appends new sections above the kept notes, and a trailing Capy badge stays after them", () => {
@@ -1128,7 +1089,7 @@ describe("gstack-post keeps the Agent notes section last", () => {
   });
 });
 
-describe("gstack-post refuses a title that is not in plain words (exit 4)", () => {
+describe("gstack-post warns about a title that is not in plain words", () => {
   const repoWith = (policy: string | null) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gstack-post-plain-"));
     if (policy !== null) { fs.mkdirSync(path.join(root, ".gstack")); fs.writeFileSync(path.join(root, ".gstack", "plain-titles.json"), policy); }
@@ -1136,25 +1097,30 @@ describe("gstack-post refuses a title that is not in plain words (exit 4)", () =
   };
   const POLICY = JSON.stringify({ codes: ["\\bGST-\\d+\\b"], terms: ["pregate"], allow: [], since: "2026-11-08", exempt_branch_prefixes: [] });
 
-  // Value: protects=pr-title and pr-create post nothing (no title edit, no PR, no body) when the repository's plain-title policy refuses the title,
-  // print the PLAIN_TITLE lines and exit 4; a plain title with one trailing code posts; fails_when=the check runs after a post or not at all;
-  // why_new=R76 adds the check; seam=a real policy file under the fake root; no_claim=real gh
-  test("a refused title posts nothing, prints PLAIN_TITLE lines and exits 4; a plain title posts", () => {
+  // Value: protects=pr-title and pr-create print the PLAIN_TITLE lines for a title the policy names and still post it, and a secret beside the
+  // wording still posts nothing with both shown; fails_when=wording stops a post, prints nothing, or lets the scan be skipped;
+  // why_new=wording is reversible, a leaked secret is not; seam=a real policy file under the fake root; no_claim=real gh
+  test("a title in project words warns and posts; the same title with a secret is refused with both shown", () => {
     const root = repoWith(POLICY);
     try {
       const bad = fakeEnv({ root, files: { "/t": "Make the pregate quieter\n", "/b": "Body.\n" } });
-      expect(run(["pr-title", "7", "--title-file", "/t"], bad)).toBe(EXIT.plainTitle);
-      expect(EXIT.plainTitle).toBe(4);
-      expect(bad.posts()).toEqual([]);
-      expect(bad.stdout()).toContain('PLAIN_TITLE: PLAIN_TITLE_REFUSED term "pregate"');
-      expect(bad.stdout()).toContain("PLAIN_TITLE: refused=1\n");
-      expect(bad.stderr()).toContain("nothing was posted");
+      expect(run(["pr-title", "7", "--title-file", "/t"], bad)).toBe(EXIT.posted);
+      expect(bad.posts()).toHaveLength(1);
+      expect(bad.stdout()).toMatch(/PLAIN_TITLE: PLAIN_TITLE_REFUSED term "pregate" .*\(warning only\)\n/);
+      expect(bad.stdout()).toContain("PLAIN_TITLE: warned=1\n");
+      const leak = fakeEnv({ root, files: { "/t": "Make the pregate quieter", "/b": `Key ${"AKIA" + "1234567890ABCDEF"}\n` } });
+      expect(run(["pr-create", "--base", "main", "--title-file", "/t", "--body-file", "/b"], leak)).toBe(EXIT.refused);
+      expect(leak.posts()).toEqual([]);
+      expect(leak.stdout()).toContain("PLAIN_TITLE: warned=1\n");
+      expect(leak.stdout()).toContain("HIGH RULE: aws.access_key LINE: 1 PART: body");
       const create = fakeEnv({ root, files: { "/t": "Fix GST-1713 retries", "/b": "Body.\n" } });
-      expect(run(["pr-create", "--base", "main", "--title-file", "/t", "--body-file", "/b"], create)).toBe(EXIT.plainTitle);
-      expect(create.calls.filter(c => c.cmd === "gh" || c.cmd === "glab")).toEqual([]);
+      expect(run(["pr-create", "--base", "main", "--title-file", "/t", "--body-file", "/b"], create)).toBe(EXIT.posted);
+      expect(create.posts()).toHaveLength(1);
+      expect(create.stdout()).toContain("PLAIN_TITLE: warned=1\n");
       const good = fakeEnv({ root, files: { "/t": "Stop gstack from hitting GitHub's rate limit (GST-1713)", "/b": "Body.\n" } });
       expect(run(["pr-create", "--base", "main", "--title-file", "/t", "--body-file", "/b"], good)).toBe(EXIT.posted);
       expect(good.posts()).toHaveLength(1);
+      expect(good.stdout()).not.toContain("PLAIN_TITLE");
       const comment = fakeEnv({ root, files: { "/b": "The pregate passed.\n" } });
       expect(run(["pr-comment", "7", "--body-file", "/b"], comment)).toBe(EXIT.posted);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
@@ -1169,7 +1135,8 @@ describe("gstack-post refuses a title that is not in plain words (exit 4)", () =
       const f = fakeEnv({ root: none, files: { "/t": "Make the pregate quieter" } });
       expect(run(["pr-title", "7", "--title-file", "/t"], f)).toBe(EXIT.posted);
       const g = fakeEnv({ root: broken, files: { "/t": "Make the pregate quieter" } });
-      expect(run(["pr-title", "7", "--title-file", "/t"], g)).toBe(EXIT.plainTitle);
+      expect(run(["pr-title", "7", "--title-file", "/t"], g)).toBe(EXIT.policyInvalid);
+      expect(EXIT.policyInvalid).toBe(4);
       expect(g.posts()).toEqual([]);
       expect(g.stderr()).toContain("(PLAIN_POLICY_INVALID); nothing was posted");
     } finally { fs.rmSync(none, { recursive: true, force: true }); fs.rmSync(broken, { recursive: true, force: true }); }
@@ -1190,12 +1157,12 @@ describe("gstack-post refuses a title that is not in plain words (exit 4)", () =
   test("the help names exit 4", () => {
     const f = fakeEnv();
     expect(run(["--help"], f)).toBe(EXIT.posted);
-    expect(f.stdout()).toContain("4 the title is not plain words");
+    expect(f.stdout()).toContain("4 the plain-title policy is invalid");
   });
 });
 
 
-describe("gstack-post refuses a PR body that breaks the plain shape (exit 4)", () => {
+describe("gstack-post warns about a PR body that breaks the plain shape", () => {
   const repoWith = (policy: string | null) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gstack-post-body-"));
     if (policy !== null) { fs.mkdirSync(path.join(root, ".gstack")); fs.writeFileSync(path.join(root, ".gstack", "plain-titles.json"), policy); }
@@ -1206,23 +1173,23 @@ describe("gstack-post refuses a PR body that breaks the plain shape (exit 4)", (
   const LONG = "One.\n\nTwo.\n\nThree.\n\nFour, and the pregate said so.\n\n## Tests\n\n- one\n";
   const created = (at: string) => (c: Call) => (c.cmd === "gh" && c.args[1] === "view" && c.args.includes("createdAt") ? { status: 0, stdout: at + "\n" } : undefined);
 
-  // Value: protects=a body with more than three visible lines or a listed word above the Agent notes fold posts nothing under a policy,
-  // with title and body findings printed in one pass; fails_when=the body is checked after posting, unfolded, or not at all;
+  // Value: protects=a body with more than three visible lines or a listed word above the Agent notes fold warns and still posts under a policy,
+  // with title and body findings printed in one pass; fails_when=the body shape stops a post, is checked unfolded, or not at all;
   // why_new=R76 as amended 2026-11-15; seam=a real policy file under the fake root; no_claim=real gh
-  test("a body with four visible lines and a listed word posts nothing; title and body findings print in one pass", () => {
+  test("a body with four visible lines and a listed word warns and posts; title and body findings print in one pass", () => {
     const root = repoWith(POLICY);
     try {
       const f = fakeEnv({ root, files: { "/t": "Make the pregate quieter", "/b": LONG } });
-      expect(run(["pr-create", "--base", "main", "--title-file", "/t", "--body-file", "/b"], f)).toBe(EXIT.plainTitle);
-      expect(f.calls.filter(c => c.cmd === "gh" || c.cmd === "glab")).toEqual([]);
-      expect(f.stdout()).toContain("PLAIN_TITLE: refused=1\n");
+      expect(run(["pr-create", "--base", "main", "--title-file", "/t", "--body-file", "/b"], f)).toBe(EXIT.posted);
+      expect(f.posts()).toHaveLength(1);
+      expect(f.stdout()).toContain("PLAIN_TITLE: warned=1\n");
       expect(f.stdout()).toContain('PLAIN_BODY: PLAIN_BODY_REFUSED visible-lines "4 lines');
       expect(f.stdout()).toContain('PLAIN_BODY: PLAIN_BODY_REFUSED term "pregate"');
-      expect(f.stdout()).toContain("PLAIN_BODY: refused=2\n");
-      expect(f.stderr()).toContain("the body does not have the plain shape; nothing was posted");
+      expect(f.stdout()).toContain("PLAIN_BODY: warned=2\n");
       const edit = fakeEnv({ root, files: { "/b": LONG }, respond: created("2026-11-18T00:00:00Z") });
-      expect(run(["pr-body", "7", "--body-file", "/b", "--replace"], edit)).toBe(EXIT.plainTitle);
-      expect(edit.posts()).toEqual([]);
+      expect(run(["pr-body", "7", "--body-file", "/b", "--replace"], edit)).toBe(EXIT.posted);
+      expect(edit.posts()).toHaveLength(1);
+      expect(edit.stdout()).toContain("PLAIN_BODY: warned=2\n");
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
@@ -1290,7 +1257,7 @@ describe("gstack-post refuses a PR body that breaks the plain shape (exit 4)", (
       expect(commented.posts().find(c => c.args[1] === "edit")!.input).toBe(live.replace("old", "new"));
       const marked = "What changed for a user.\n\n## Tests\n\n- one\n\n## Other report\n<!-- gstack-post: keep-unfolded -->\n\nText.\n";
       const policied = fakeEnv({ root, files: { "/t": TITLE, "/b": marked } });
-      expect(run(["pr-create", "--base", "main", "--title-file", "/t", "--body-file", "/b"], policied)).toBe(EXIT.plainTitle);
+      expect(run(["pr-create", "--base", "main", "--title-file", "/t", "--body-file", "/b"], policied)).toBe(EXIT.posted);
       expect(policied.stdout()).toContain('PLAIN_BODY: PLAIN_BODY_REFUSED unfolded "## Other report"');
       const free = fakeEnv({ root: none, files: { "/t": TITLE, "/b": marked } });
       expect(run(["pr-create", "--base", "main", "--title-file", "/t", "--body-file", "/b"], free)).toBe(EXIT.posted);
@@ -1313,8 +1280,20 @@ describe("gstack-post refuses a PR body that breaks the plain shape (exit 4)", (
       expect(fold.stdout()).toBe("Opening.\n\n<details><summary>Tests</summary>\n\n- one\n\n</details>\n");
       expect(fold.calls.filter(c => c.cmd === "gh" || c.cmd === "glab")).toEqual([]);
       const bad = fakeEnv({ root, files: { "/b": LONG } });
-      expect(run(["fold", "--body-file", "/b"], bad)).toBe(EXIT.plainTitle);
-      expect(bad.stderr()).toContain("PLAIN_BODY: refused=2");
+      expect(run(["fold", "--body-file", "/b"], bad)).toBe(EXIT.posted);
+      expect(bad.stderr()).toContain("PLAIN_BODY: warned=2");
+      for (const [value, rule] of [["AKIA" + "1234567890ABCDEF", "aws.access_key"], ["AIza" + "Sy1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7", "google.api_key"]] as const) {
+        const leak = fakeEnv({ root, files: { "/b": `${LONG}\nKey ${value}\n` } });
+        expect(run(["fold", "--body-file", "/b"], leak)).toBe(EXIT.refused);
+        expect(leak.stdout()).toBe("");
+        expect(leak.stderr()).toContain(`RULE: ${rule} `);
+        expect(leak.stderr().includes(value)).toBe(false);
+      }
+      const address = "jane.roe@" + "acmewidgets.io";
+      const personal = fakeEnv({ root, files: { "/b": `Opening.\n\nAsk ${address}\n` } });
+      expect(run(["fold", "--body-file", "/b"], personal)).toBe(EXIT.posted);
+      expect(personal.stderr()).toContain("note: MEDIUM RULE: pii.email LINE: 3 PART: folded body");
+      expect(personal.stderr()).not.toContain(address);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 });

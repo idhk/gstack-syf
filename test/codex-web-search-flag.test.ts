@@ -76,18 +76,6 @@ describe('deprecated codex web-search flag is gone (#2525)', () => {
     }
   });
 
-  test('rendered autoplan phase sections resolve the token at every inline site', () => {
-    // The four phase bodies (and their codex invocations) are carved into
-    // autoplan/sections/*-phase.md — each generated section must carry the
-    // live flag, never the unresolved token.
-    for (const file of ['ceo-phase.md', 'design-phase.md', 'eng-phase.md', 'dx-phase.md']) {
-      const rendered = fs.readFileSync(path.join(ROOT, 'autoplan', 'sections', file), 'utf-8');
-      expect(rendered, `${file} lost the web-search flag`).toContain(CODEX_WEB_SEARCH_FLAG);
-      expect(rendered).not.toContain('{{CODEX_WEB_SEARCH_FLAG}}');
-    }
-    const skeleton = fs.readFileSync(path.join(ROOT, 'autoplan', 'SKILL.md'), 'utf-8');
-    expect(skeleton).not.toContain('{{CODEX_WEB_SEARCH_FLAG}}');
-  });
 });
 
 describe('codex frontier model flag is present', () => {
@@ -125,7 +113,7 @@ describe('codex frontier model flag is present', () => {
       expect(argv).toEqual(['-c', `review_model="${expected}"`, '-c', `model="${expected}"`, '-c', 'skills.include_instructions=false']);
     }
     expect(fs.readFileSync(path.join(ROOT, 'review/sections/edge-case-audit.md'), 'utf8').split('\n').filter(line => /^\s*codex (exec|review)\b/.test(line))).toEqual([]);
-    for (const file of ['codex/sections/review-mode.md', 'ship/sections/adversarial.md']) {
+    for (const file of ['codex/sections/review-mode.md']) {
       const rendered = fs.readFileSync(path.join(ROOT, file), 'utf8');
       expect(rendered.split('\n').filter(line => /\bcodex review\b/.test(line) && line.includes('2>'))).toEqual([]);
       const calls = rendered.split('\n').filter(line => line.includes('codex exec -') && line.includes('2>'));
@@ -147,15 +135,7 @@ describe('codex frontier model flag is present', () => {
     }
   });
 
-  test('rendered autoplan phase sections resolve the model token at every inline site', () => {
-    for (const file of ['ceo-phase.md', 'design-phase.md', 'eng-phase.md', 'dx-phase.md']) {
-      const rendered = fs.readFileSync(path.join(ROOT, 'autoplan', 'sections', file), 'utf-8');
-      expect(rendered, `${file} lost the model flag`).toContain(CODEX_MODEL_CONFIG_FLAG);
-      expect(rendered).not.toContain('{{CODEX_MODEL_CONFIG_FLAG}}');
-    }
-  });
 });
-
 
 describe('deprecated-flag scanner boundaries', () => {
   test('workspace archives and installed dependencies are excluded before the source walk', () => {

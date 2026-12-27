@@ -88,7 +88,6 @@ describe('gstack-approvals add and render', () => {
     expect(control.err).toContain('pii.phone.e164');
   });
 
-
   test('missing fields, bad outcomes and impossible dates are usage errors', () => {
     const cwd = repo(); const state = tmp('appr-state-');
     expect(bin(['add', '--ask', 'x'], { cwd, env: { GSTACK_STATE_ROOT: state } }).err).toContain('APPROVAL_RECORD_INVALID');
@@ -459,24 +458,6 @@ describe('import --autoplan', () => {
     expect(rows.map(r => [r.source, r.outcome, r.pending])).toEqual([[`autoplan:${b}@gate_rev=1`, 'approved', 'none']]);
   });
 
-  // Value: protects=the run id interactive /autoplan mints (autoplan/SKILL.md.tmpl's RUN_ID line) imports on a branch whose name ends in
-  //   digits; fails_when=the id puts those digits straight before the date stamp, which pii.phone.e164 and pii.cc read as a phone or card
-  //   number, so the import is refused (#4402); why_new=the interactive cases above use branch names without digits; seam=none
-  test('the run id interactive /autoplan mints on a numbered branch imports', () => {
-    const tmpl = fs.readFileSync(path.join(ROOT, 'autoplan', 'sections', 'intake-and-preflight.md.tmpl'), 'utf8');
-    const stamp = /^DATETIME=\$\(date \+([^)]+)\)$/m.exec(tmpl)![1]!.replace(/%([YmdHMS])/g, (_, c: string) => ({ Y: '2026', m: '11', d: '22', H: '09', M: '33', S: '21' } as Record<string, string>)[c]!);
-    const minted = (/^_ID=([^;\s]+);/m.exec(tmpl) ?? /^echo "RUN_ID=([^"]+)"/m.exec(tmpl))![1]!.replace(/\$\{?BRANCH\}?/, '<branch>').replace(/\$\{?DATETIME\}?/, stamp);
-    const run = path.join(tmp('appr-run-'), 'autoplan');
-    fs.mkdirSync(run);
-    for (const branch of ['fix-4402', 'gsta-802', '4402']) {
-      const id = minted.replace('<branch>', branch);
-      fs.writeFileSync(path.join(run, 'decisions.jsonl'), JSON.stringify({ schema_version: 1, run: id, id: `${id}-p1`, label: 'P1', title: 'Plan approval',
-        options: ['a', 'b'], recommended: 'a', kind: 'approval', status: 'approved', gate_rev: 1, chosen: 'a', answered_at: '2026-11-22T10:50:00.000Z', reply: 'a' }) + '\n');
-      const rows = importAutoplan(run, 'b', 'owner');
-      expect([branch, 'code' in rows ? rows.message : rows.map(r => r.source)]).toEqual([branch, [`autoplan:${id}@gate_rev=1`]]);
-    }
-  });
-
   test('an unanswered gate imports nothing and says why', () => {
     const run = tmp('appr-run-');
     fs.writeFileSync(path.join(run, 'decisions.jsonl'), JSON.stringify({ schema_version: 1, run: 'run-1', id: 'run-1-p1', label: 'P1', status: 'pending', gate_rev: 1 }) + '\n');
@@ -689,39 +670,10 @@ describe('APPROVAL_RECORD_INVALID names the failed check and no other command (#
     return { cwd, env: { GSTACK_STATE_ROOT: tmp('appr-state-') } };
   };
   const split = (err: string) => { const at = err.indexOf('; fix: '); return { why: err.slice(0, at), fix: err.slice(at + 7) }; };
-  const RULE = ['rule', '--finding', 'a.txt:1:docs', '--head', 'HEAD', '--reason', 'synthetic'];
-  const REF = 'SHIP-161:2026-11-22T18:42:14Z';
-  const BAD = 'ship-161:2026-11-22T18:40:00Z';
 
-  test('rule: a bad ref is refused for its shape alone, without echoing it; a good ref still records', () => {
+  test('the fix clause of lane-exception names no flag of add', () => {
     const o = committed();
-    const r = bin([...RULE, '--words', 'A', '--by', 'owner', '--owner-ref', BAD], o);
-    expect([r.status, r.err]).toEqual([2, expect.stringContaining('(APPROVAL_RECORD_INVALID)')]);
-    const { why } = split(r.err);
-    expect(why).toContain('--owner-ref');
-    expect(why).toMatch(/uppercase/);
-    expect(why).not.toContain(BAD);
-    expect(why).not.toContain('--words');
-    expect(why).not.toContain('--by');
-    const ok = bin([...RULE, '--words', 'A', '--by', 'owner', '--owner-ref', REF], o);
-    expect(ok.status, ok.err).toBe(0);
-  });
-
-  test('rule: a good ref without --words names --words alone, and without --by names --by alone', () => {
-    const noWords = split(bin([...RULE, '--by', 'owner', '--owner-ref', REF], committed()).err).why;
-    expect(noWords).toContain('--words');
-    expect(noWords).not.toContain('--by');
-    expect(noWords).not.toMatch(/uppercase/);
-    const noBy = split(bin([...RULE, '--words', 'A', '--owner-ref', REF], committed()).err).why;
-    expect(noBy).toContain('--by');
-    expect(noBy).not.toContain('--words');
-    expect(noBy).not.toMatch(/uppercase/);
-  });
-
-
-  test('the fix clause of rule, lane-exception and gate names no flag of add', () => {
-    const o = committed();
-    for (const args of [[...RULE, '--words', 'A', '--by', 'owner', '--owner-ref', BAD], ['lane-exception'], ['gate']]) {
+    for (const args of [['lane-exception']]) {
       const r = bin(args, o);
       expect([args[0], r.status, r.err]).toEqual([args[0], 2, expect.stringContaining('(APPROVAL_RECORD_INVALID)')]);
       const { fix } = split(r.err);
@@ -730,60 +682,6 @@ describe('APPROVAL_RECORD_INVALID names the failed check and no other command (#
       expect(fix).not.toContain('--scope');
       expect(fix).toContain('nothing was written');
     }
-  });
-});
-
-// Value: protects=gstack-approvals rule accepts GitHub comment ids in --owner-ref and GitHub comment URLs in --reason while still refusing real E.164 phone numbers;
-//   fails_when=pii.phone.e164 blocks a GitHub comment URL or <CODE>:issuecomment-<id> owner-ref, or lets a real phone number slip past (#5233);
-//   why_new=existing rule tests only used ISO timestamps for --owner-ref; seam=gstack-approvals rule
-describe('rule accepts GitHub comment references without relaxing phone detection (#5233)', () => {
-  const committed = () => {
-    const cwd = repo();
-    spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd, timeout: 30_000 });
-    return { cwd, env: { GSTACK_STATE_ROOT: tmp('appr-state-') } };
-  };
-
-  test('records rule with GitHub comment owner-ref and URL reason, and still blocks phone numbers', () => {
-    const o = committed();
-    const ok = bin([
-      'rule', '--finding', 'src/a.ts:1:docs', '--head', 'HEAD',
-      '--reason', 'Approved in https://github.com/OWNER/REPO/issues/1#issuecomment-1234567890',
-      '--words', 'ship it', '--by', 'owner',
-      '--owner-ref', 'PR-1:issuecomment-1234567890',
-    ], o);
-    expect(ok.status, ok.err).toBe(0);
-
-    const okUnderscoreRepo = bin([
-      'rule', '--finding', 'src/a.ts:1b:docs', '--head', 'HEAD',
-      '--reason', 'Approved in https://github.com/Automattic/_s/issues/1#issuecomment-1234567890',
-      '--words', 'ship it', '--by', 'owner',
-      '--owner-ref', 'PR-1:issuecomment-1234567890',
-    ], o);
-    expect(okUnderscoreRepo.status, okUnderscoreRepo.err).toBe(0);
-
-    const okMarkdownAndLongQuery = bin([
-      'rule', '--finding', 'src/a.ts:1c:docs', '--head', 'HEAD',
-      '--reason', 'See **https://github.com/OWNER/REPO/issues/1#issuecomment-1234567890** for approval',
-      '--words', `Approved via https://github.com/OWNER/REPO/issues/1?notification_referrer_id=${'x'.repeat(205)}#issuecomment-1234567890`,
-      '--by', 'owner',
-      '--owner-ref', 'PR-1:issuecomment-1234567890',
-    ], o);
-    expect(okMarkdownAndLongQuery.status, okMarkdownAndLongQuery.err).toBe(0);
-
-    const badRef = bin([
-      'rule', '--finding', 'src/a.ts:2:docs', '--head', 'HEAD',
-      '--reason', 'Approved', '--words', 'ship it', '--by', 'owner',
-      '--owner-ref', 'PR-1:issuecomment-+14155552671',
-    ], o);
-    expect([badRef.status, badRef.err]).toEqual([3, expect.stringContaining('field source: pii.phone.e164')]);
-
-    const badReason = bin([
-      'rule', '--finding', 'src/a.ts:3:docs', '--head', 'HEAD',
-      '--reason', 'See https://github.com/OWNER/REPO/issues/1#issuecomment-1234567890 or call +14155552671',
-      '--words', 'ship it', '--by', 'owner',
-      '--owner-ref', 'PR-1:issuecomment-1234567890',
-    ], o);
-    expect([badReason.status, badReason.err]).toEqual([3, expect.stringContaining('field ask: pii.phone.e164')]);
   });
 });
 

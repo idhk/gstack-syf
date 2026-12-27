@@ -63,7 +63,7 @@ describe('mutation-report', () => {
   });
 
   test('refuses to run without --throwaway-checkout', () => {
-    const r = spawnSync(process.execPath, ['--no-env-file', '--config=/dev/null', path.join(ROOT, 'scripts/mutation-report.ts'), '--stryker-dir', '/nonexistent', '--out-dir', '/nonexistent'], { encoding: 'utf-8', timeout: 30_000 });
+    const r = spawnSync(process.execPath, ['--no-env-file', '--config=/dev/null', '--tsconfig-override=/dev/null', path.join(ROOT, 'scripts/mutation-report.ts'), '--stryker-dir', '/nonexistent', '--out-dir', '/nonexistent'], { encoding: 'utf-8', timeout: 30_000 });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('--throwaway-checkout');
   });
@@ -822,6 +822,9 @@ describe('mutation-report', () => {
             "  expect(process.env.GSTACK_TEST_LEGACY_ROOT).toContain('gstack-test-legacy-root-');",
             "  const resolved = resolveStateRoot();",
             "  expect(resolved).toContain('.isolated-gstack-home');",
+            `  const cfg = spawnSync('bash', ['-c', ${JSON.stringify(`source "${path.join(ROOT, 'supabase/config.sh')}" && printf "%s" "$GSTACK_SUPABASE_URL"`)}], { encoding: 'utf-8', timeout: 10_000 });`,
+            "  expect(cfg.status).toBe(0);",
+            "  expect(cfg.stdout).toBe('');",
             "  expect(alpha(4)).toBe(5);",
             '});',
           ].join('\n'),

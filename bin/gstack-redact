@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bun --no-env-file --config=/dev/null
+#!/usr/bin/env -S bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null
 /**
  * gstack-redact — scan text for secrets/PII/legal content via the shared engine.
  *
@@ -21,6 +21,8 @@
  *   --repo-public-emails PATH    Newline-delimited repo-public emails to suppress
  *   --auto-redact IDS            Comma-separated finding ids to auto-redact;
  *                                prints the redacted body to stdout + diff to stderr.
+ *   --secrets-only               Exit 2 only for a possible key or password. Other
+ *                                MEDIUM findings are still listed, but exit 0.
  *   --max-bytes N                Override the fail-closed size cap (default 1 MiB).
  *                                Input over 16 MiB is always refused; --max-bytes
  *                                can't raise that ceiling, so split larger input.
@@ -39,8 +41,10 @@ import {
   type RepoVisibility,
   type ScanOptions,
   type Finding,
+  mayHoldCredential,
 } from "../lib/redact-engine";
 import { mkdirpSync } from "../lib/fs-utils";
+import { exchangeFiles } from "../lib/exchange-files";
 
 const MAX_STDIN_MIB = 16;
 const MAX_STDIN_BYTES = MAX_STDIN_MIB * 1024 * 1024; // hard ceiling before the engine cap
@@ -140,17 +144,72 @@ function buildPrepushWrapper(prepushBin: string): string {
   // Without it, a chained shell pre-push.local built on `while read` silently
   // drops the final (often only) ref line and exits 0 — the guard reports
   // success having scanned nothing, i.e. it fails OPEN.
+  // A hook may exit before it has read its input. Only its own exit code counts:
+  // the writer must not turn that success into 141 (SIGPIPE) under pipefail.
   return `#!/usr/bin/env bash
 ${MANAGED_MARKER}
 set -euo pipefail
 _input="$(cat; printf x)"
 _input="\${_input%x}"
+_refs() { trap '' PIPE; printf '%s' "$_input" 2>/dev/null || :; }
+_local="$(git rev-parse --git-path hooks/pre-push.local)"
+if [ -x "$_local" ]; then
+  _refs | "$_local" "$@" || exit $?
+fi
+_refs | bun "${prepushBin}" "$@"
+`;
+}
+
+/** The exact text earlier releases installed for `prepushBin`: before v1.64.0.0, and up to v1.115.0.0. */
+function earlierPrepushWrappers(prepushBin: string): string[] {
+  return ['_input="$(cat)"', '_input="$(cat; printf x)"\n_input="${_input%x}"'].map((read) => `#!/usr/bin/env bash
+${MANAGED_MARKER}
+set -euo pipefail
+${read}
 _local="$(git rev-parse --git-path hooks/pre-push.local)"
 if [ -x "$_local" ]; then
   printf '%s' "$_input" | "$_local" "$@" || exit $?
 fi
 printf '%s' "$_input" | bun "${prepushBin}" "$@"
-`;
+`);
+}
+
+/**
+ * Installed hooks are copies, one per repository, and an upgrade doesn't know where they are. So the push that runs an old
+ * one replaces it, when its text is exactly what an earlier release wrote. It never stops the push.
+ */
+export function refreshEarlierPrepushHook(): void {
+  try {
+    const r = spawnSync("git", ["rev-parse", "--git-path", "hooks"], { encoding: "utf8" });
+    if (r.status === 0) replaceEarlierPrepushHook(r.stdout.trim(), path.join(import.meta.dir, "gstack-redact-prepush"));
+  } catch { /* the old hook stays, and the next push tries again */ }
+}
+
+/**
+ * The two files trade names, so nothing is overwritten: an edit saved at that very moment comes out under the temporary name
+ * and goes straight back. A file that has been the hook is never deleted, since an editor may still be writing to it: the
+ * replaced one stays as `pre-push.earlier`, and in the rare races below one stays under its temporary name.
+ */
+export function replaceEarlierPrepushHook(dir: string, prepushBin: string, exchange = exchangeFiles, say = DEFAULT_HOOK_IO.writeStderr): void {
+  const hookPath = path.join(dir, "pre-push");
+  const wrapper = buildPrepushWrapper(prepushBin);
+  const holds = (p: string, texts: string[]) => !!fs.lstatSync(p, { throwIfNoEntry: false })?.isFile() && texts.includes(fs.readFileSync(p, "utf8"));
+  const isEarlier = (p: string) => holds(p, earlierPrepushWrappers(prepushBin));
+  if (!isEarlier(hookPath)) return;
+  const staged = stageExecutableTemp(DEFAULT_HOOK_IO, dir, wrapper);
+  if (!exchange(staged, hookPath)) {
+    fs.unlinkSync(staged);
+    if (isEarlier(hookPath)) say(`gstack-redact: ${hookPath} is from an earlier gstack. Replace it with: gstack-redact install-prepush-hook\n`);
+    return;
+  }
+  if (!isEarlier(staged)) {
+    // Another push may have been first; then there is nothing to put back.
+    if (!holds(staged, [wrapper])) exchange(staged, hookPath);
+    return;
+  }
+  const kept = `${hookPath}.earlier`;
+  try { fs.linkSync(staged, kept); fs.unlinkSync(staged); } catch { /* it stays under its temporary name */ }
+  say(`gstack-redact: refreshed stale managed pre-push hook at ${hookPath}\n`);
 }
 
 function stageExecutableTemp(io: HookIo, dir: string, content: string): string {
@@ -710,7 +769,10 @@ function printUsage(code: number): never {
       "\n" +
       "Flags: --json --repo-visibility V --from-file PATH --allowlist PATH\n" +
       "       --self-email EMAIL --repo-public-emails PATH --auto-redact IDS\n" +
-      "       --max-bytes N\n" +
+      "       --max-bytes N --secrets-only\n" +
+      "\n" +
+      "--secrets-only is for text going to the user's own model: exit 2 then means a\n" +
+      "possible key or password. Emails, names and legal wording are listed, exit 0.\n" +
       "\n" +
       `--max-bytes N raises the 1 MiB scan cap. Input over ${MAX_STDIN_MIB} MiB is always refused,\n` +
       "whatever --max-bytes says; split it and scan the parts.\n" +
@@ -771,7 +833,8 @@ function main() {
   }
 
   const result = scan(input, opts);
-  const code = exitCodeFor(result);
+  const exit = exitCodeFor(result);
+  const code = exit === 2 && flag("--secrets-only") && !mayHoldCredential(result, input) ? 0 : exit;
 
   if (flag("--json")) {
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");

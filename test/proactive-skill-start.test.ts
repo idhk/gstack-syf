@@ -10,7 +10,7 @@
  * not know, and the config default when gstack-config is missing beside the
  * script; and the off-only surfaces (the first-run and first-loop tips, the
  * CLAUDE.md routing offer) fire under core and not under off, by running the
- * script, and the offered routing section is the core four under core and every
+ * script, and the offered routing section is the core three under core and every
  * rule under all; fails_when=gstack-skill-start stops consulting gstack-config, the
  * default moves back to true, a legacy or junk value leaks into STATUS, the
  * missing-config fallback literal drifts from lookup_default, or a tip or the
@@ -112,14 +112,14 @@ describe('gstack-skill-start PROACTIVE status line', () => {
     }
   }, 60_000);
 
-  test('a stored off answers the one-time proactive prompt: no prompt block, marker written; core still asks once the lake intro was seen', () => {
+  test('a stored off answers the one-time proactive prompt: no prompt block, marker written; core still asks once telemetry was answered', () => {
     const cases: Array<[string, boolean]> = [
       ['update_check: false\ntelemetry: off\n', true],
       ['update_check: false\ntelemetry: off\nproactive: off\n', false],
     ];
     for (const [config, asked] of cases) {
       const state = freshState(config);
-      fs.writeFileSync(path.join(state, '.completeness-intro-seen'), '');
+      fs.writeFileSync(path.join(state, '.telemetry-prompted'), '');
       try {
         const out = runStart(path.join(BIN, 'gstack-skill-start'), state);
         expect(out.includes('GSTACK_INSTRUCTION_BEGIN: proactive-prompt'), config).toBe(asked);

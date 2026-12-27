@@ -1,15 +1,17 @@
 # CHANGELOG + VERSION style
 
-Moved verbatim from CLAUDE.md (token-load reduction). Read this BEFORE
+Read this BEFORE
 writing a CHANGELOG entry. In gstack the entry is a fragment,
 `changelog.d/<branch-slug>.md`, and the merge step gives it its `## [X.Y.Z.W]`
 heading ([changelog fragments](ship-policy.md#changelog-fragments)).
 
 ## Versioning and branch-scoped entries
 
-Moved verbatim from CLAUDE.md (#2096 size limit). The autonomous version
-policy (choose versions without asking; default to PATCH) stays in CLAUDE.md
-as the single source.
+**Never ask Garry which version to use.** The default is PATCH, whatever the size
+of the change. Add `bump: minor` or `bump: major` to the fragment only when
+calling the release a patch would mislead people, such as an incompatible change
+to something they rely on or a genuinely new product. Credit community work with
+`Contributed by @username`.
 
 **Versioning invariant.** VERSION is a monotonic ordered release identifier,
 not a strict semver commitment. The bump level (major/minor/patch/micro)
@@ -74,8 +76,8 @@ the user gets; the path to that system is invisible to them.
 **When to write the CHANGELOG entry:**
 - At `/gstack-ship` time (Step 13), not during development or mid-branch.
 - The entry covers ALL commits on this branch vs the base branch.
-- `/gstack-ship` lints the fragment with `bin/gstack-prose-lint changelog.d/<branch-slug>.md --gate`.
-  Rewrite each `PROSE:` line it names ([docs/troubleshooting.md](troubleshooting.md#prose-lint-found)).
+- `/gstack-ship` lints the fragment with `bin/gstack-prose-lint changelog.d/<branch-slug>.md`,
+  which only warns. Rewrite each `PROSE:` line it names once ([docs/troubleshooting.md](troubleshooting.md#prose-lint-found)).
 - Never fold new work into a CHANGELOG.md section that already landed on main.
   New work goes in this branch's fragment, and the merge stamp gives it its own
   section at the next version.

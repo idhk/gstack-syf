@@ -593,6 +593,8 @@ esac
     writeFileSync(join(fakeBin, "gbrain"), `#!/bin/sh
 case "$*" in
   "sources list --json") printf '%s\\n' '{"sources":[{"id":"fixture-artifacts","local_path":"${gstackHome}","page_count":7}]}' ;;
+  "sync --help") printf 'Usage: gbrain sync [--source <id>]\\n' ;;
+  "sync --source fixture-artifacts") exit 0 ;;
   *) exit 1 ;;
 esac
 `);
@@ -1845,6 +1847,15 @@ describe("stage verdicts (#4417, #4418)", () => {
     const mixed = memoryStageVerdict(0, "", { written: 0, failed: 3, parse_failed: 1 });
     expect(mixed.ok).toBe(false);
     expect(mixed.summary).toMatch(/^0 imported, 2 failed .*; 1 source file[(]s[)] could not be parsed/);
+  });
+
+  it("memory: sessions left because Git did not answer are WARN and named, whatever was logged after them", () => {
+    const left = "left 2 transcript(s) for the next run: Git did not answer for /repo";
+    expect(memoryStageVerdict(0, `[memory-ingest] ${left}\n`, { written: 0, failed: 0 })).toEqual({ ok: true, warn: true, summary: left });
+    expect(memoryStageVerdict(0, `[memory-ingest] ${left}\n[memory-ingest] done\n`, { written: 3, failed: 0 })).toEqual({ ok: true, warn: true, summary: `done; ${left}` });
+    for (const after of ["", "[memory-ingest] done\n"]) {
+      expect(memoryStageVerdict(0, `[memory-ingest] ${left}\n${after}`, { written: 3, failed: 1 }).summary).toContain(`; ${left}`);
+    }
   });
 
   it("memory: a non-zero exit or a signal is ERR whatever the counts", () => {

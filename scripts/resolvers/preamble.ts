@@ -16,7 +16,7 @@
  *
  * Telemetry data flow:
  *   1. Always: local JSONL append to ~/.gstack/analytics/ (inline, inspectable)
- *   2. If _TEL != "off" AND binary exists: gstack-telemetry-log (local JSONL only)
+ *   2. If _TEL != "off" AND binary exists: gstack-telemetry-log for remote reporting
  */
 
 
@@ -57,7 +57,6 @@ import { generateSearchBeforeBuildingSection } from './preamble/generate-search-
 import { generateMakePdfSetup } from './make-pdf';
 
 // Standalone export used directly by the resolver registry
-export { generateTestFailureTriage } from './preamble/generate-test-failure-triage';
 
 // Preamble Composition (tier → sections)
 // ─────────────────────────────────────────────

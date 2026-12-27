@@ -302,7 +302,7 @@ describe('Spotlight hygiene static contracts', () => {
 
   test('bin/gstack-spotlight-privacy carries isolated bun shebang', () => {
     const firstLine = fs.readFileSync(BIN_PATH, 'utf8').split('\n')[0];
-    expect(firstLine).toBe('#!/usr/bin/env -S bun --no-env-file --config=/dev/null');
+    expect(firstLine).toBe('#!/usr/bin/env -S bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null');
   });
 });
 
@@ -318,7 +318,7 @@ describe('lib/spotlight-privacy helpers', () => {
       `sudo ${resolveBunInvocation()} --revert /tmp/bk.plist`,
     );
     expect(buildRevertCommand('/tmp/bk.plist', DEFAULT_SPOTLIGHT_PLIST, '/Users/my user/.bun/bin/bun')).toBe(
-      `sudo '/Users/my user/.bun/bin/bun' --no-env-file --config=/dev/null ${CLI_BIN_PATH} --revert /tmp/bk.plist`,
+      `sudo '/Users/my user/.bun/bin/bun' --no-env-file --config=/dev/null --tsconfig-override=/dev/null ${CLI_BIN_PATH} --revert /tmp/bk.plist`,
     );
     expect(formatPlistBuddyValue('/Users/alice/.cache')).toBe('/Users/alice/.cache');
     expect(formatPlistBuddyValue('/Users/alice/Library/Application Support/Cursor/Cache')).toBe(
@@ -671,7 +671,7 @@ describe('bin/gstack-spotlight-privacy CLI', () => {
     const dry = runCli(['--dry-run'], mock);
     expect(dry.status, dry.stderr).toBe(0);
     expect(dry.stdout).toContain(process.execPath);
-    expect(dry.stdout).toContain('--no-env-file --config=/dev/null');
+    expect(dry.stdout).toContain('--no-env-file --config=/dev/null --tsconfig-override=/dev/null');
     expect(dry.stdout).toContain(`${resolveBunInvocation()} --apply`);
 
     const applied = runCli(['--apply'], mock);
@@ -872,6 +872,35 @@ describe('bin/gstack-doctor macOS spotlight row', () => {
     expect(res.status, res.out).toBe(0);
     expect(res.row('spotlight').detail).toContain('unreadable');
     expect(res.row('spotlight').detail).not.toContain('no high-noise toolchain/agent folders found');
+  });
+});
+
+describe('bin/gstack-doctor macOS screen row', () => {
+  const display = (asleep: boolean) => `        LG HDR 4K:\n          Resolution: 3840 x 2160\n          Online: Yes\n${asleep ? '          Display Asleep: Yes\n' : ''}`;
+  const screen = (locked: string, displays: string, platform = 'darwin') => {
+    const f = makeFixture();
+    writeFixtureFile(path.join(f.stub, 'mdfind'), '#!/usr/bin/env bash\necho 0\n', 0o755);
+    writeFixtureFile(path.join(f.stub, 'ioreg'), `#!/usr/bin/env bash\n[ "$*" = "-n Root -d1" ] || exit 64\ncat <<'EOF'\n+-o Root  <class IORegistryEntry, id 0x100000100, retain 34>\n    {\n      "IOConsoleLocked" = ${locked}\n    }\nEOF\n`, 0o755);
+    writeFixtureFile(path.join(f.stub, 'system_profiler'), `#!/usr/bin/env bash\n[ "$*" = "SPDisplaysDataType" ] || exit 64\ncat <<'EOF'\nGraphics/Displays:\n${displays}EOF\n`, 0o755);
+    const res = doctor(f, [], { GSTACK_DOCTOR_PLATFORM: platform });
+    expect(res.status, res.out).toBe(0);
+    return res;
+  };
+
+  test.each([
+    ['locked', 'Yes', display(false), 'warn', 'locked'],
+    ['every display asleep', 'No', display(true) + display(true), 'warn', 'asleep'],
+    ['one of two displays awake', 'No', display(true) + display(false), 'ok', 'unlocked and awake'],
+    ['no display attached', 'No', '', 'ok', 'no display'],
+    ['ioreg without the key', 'Maybe', display(false), 'ok', 'unknown'],
+  ])('%s', (_name, locked, displays, state, detail) => {
+    const row = screen(locked, displays).row('screen');
+    expect(row.state).toBe(state);
+    expect(row.detail).toContain(detail);
+  });
+
+  test('is absent off macOS', () => {
+    expect(screen('Yes', display(true), 'posix').out).not.toContain('locked');
   });
 });
 

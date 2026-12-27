@@ -133,7 +133,13 @@ publish, or run `gstack-config set transcript_ingest_mode off`.
 
 - **Sessions with no resolvable git remote** (running in `/tmp/`, scratch
   dirs, etc.) are skipped by default. Pass `--include-unattributed` to
-  the ingest helper to opt them in.
+  the ingest helper to opt them in. A remote Postgres brain gets
+  them only when you marked it personal; one marked shared, or not marked,
+  doesn't, and the run prints the
+  `gstack-config set brain_trust_policy@<id> personal` command for it.
+  A Postgres brain has its own id, so the `local` mark setup adds by itself
+  doesn't count for it. A brain your agent reaches over HTTP never gets them,
+  because its pages go through your artifacts repository.
 
 - **Repos under a `deny` trust policy** (set in `/setup-gbrain` Step 6)
   are skipped — neither code nor transcripts from those repos ingest.
@@ -397,25 +403,11 @@ Until gbrain ships:
 we always print the command rather than pretending we know who has
 permission to run it.
 
-### CLAUDE.md block in Path 4
+### CLAUDE.md
 
-Distinct from local-stdio mode. Token is **never** written to CLAUDE.md
-(many projects check CLAUDE.md into git). The block records the URL,
-the verified server version, the artifacts repo URL (if provisioned),
-and the per-repo trust policy.
-
-```markdown
-## GBrain Configuration (configured by /setup-gbrain)
-- Mode: remote-http
-- MCP URL: https://wintermute.tail554574.ts.net:3131/mcp
-- Server version: gbrain v0.27.1
-- Setup date: 2026-05-06
-- MCP registered: yes (user scope)
-- Token: stored in ~/.claude.json (do not commit; never written to CLAUDE.md)
-- Artifacts repo: github.com/garrytan/gstack-artifacts-garrytan (private)
-- Artifacts sync: artifacts-only
-- Current repo policy: read-write
-```
+`/setup-gbrain` writes nothing into CLAUDE.md or AGENTS.md (many projects check
+them into git). The token lives only in `~/.claude.json`, and
+`gstack-gbrain-detect` reads the rest live.
 
 ### Token rotation
 
