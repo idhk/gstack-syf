@@ -421,27 +421,6 @@ export const QUESTIONS = {
   },
 
   // -----------------------------------------------------------------------
-  // /qa — QA testing
-  // -----------------------------------------------------------------------
-  'qa-bug-fix-scope': {
-    id: 'qa-bug-fix-scope',
-    skill: 'qa',
-    category: 'approval',
-    door_type: 'two-way',
-    options: ['fix-now', 'defer', 'skip'],
-    signal_key: 'code-quality-care',
-    description: "Bug found during QA — fix now, defer, or skip?",
-  },
-  'qa-tier': {
-    id: 'qa-tier',
-    skill: 'qa',
-    category: 'routing',
-    door_type: 'two-way',
-    options: ['quick', 'standard', 'deep'],
-    description: "QA tier: quick (critical/high only), standard (+medium), or deep (+low)?",
-  },
-
-  // -----------------------------------------------------------------------
   // /land-and-deploy — merge + deploy + verify
   // -----------------------------------------------------------------------
   'land-and-deploy-merge-confirm': {
@@ -492,15 +471,23 @@ export const QUESTIONS = {
   },
 
   // -----------------------------------------------------------------------
-  // Preamble one-time prompts (proactive, routing)
+  // Preamble one-time prompts (telemetry, proactive, routing)
   // -----------------------------------------------------------------------
+  'preamble-telemetry-consent': {
+    id: 'preamble-telemetry-consent',
+    skill: 'preamble',
+    category: 'approval',
+    door_type: 'two-way',
+    options: ['community', 'anonymous', 'off'],
+    description: "Share usage data with gstack? community (recommended) / anonymous / off",
+  },
   'preamble-proactive-behavior': {
     id: 'preamble-proactive-behavior',
     skill: 'preamble',
     category: 'approval',
     door_type: 'two-way',
     options: ['core', 'all', 'off'],
-    description: "Let gstack proactively suggest skills based on conversation context? core (the four core skills, default) / all / off",
+    description: "Let gstack proactively suggest skills based on conversation context? core (the three core skills, default) / all / off",
   },
   'preamble-vendored-migration': {
     id: 'preamble-vendored-migration',
@@ -555,7 +542,7 @@ export const QUESTIONS = {
   },
 
   // -----------------------------------------------------------------------
-  // /autoplan — sequential auto-review
+  // /autoplan — the approval step
   // -----------------------------------------------------------------------
   'autoplan-taste-decision': {
     id: 'autoplan-taste-decision',
@@ -571,7 +558,7 @@ export const QUESTIONS = {
     category: 'approval',
     door_type: 'one-way',
     options: ['accept', 'reject', 'revise'],
-    description: "Both models agree your direction should change — accept, reject, or revise the plan?",
+    description: "A reviewer you asked for says your direction should change — accept, reject, or revise the plan?",
   },
 } as const satisfies Record<string, QuestionDef>;
 

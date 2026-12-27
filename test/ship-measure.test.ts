@@ -325,7 +325,7 @@ describe('free-suite shard reruns (CEO-1)', () => {
     const args = diagnostic.stdout.split('\n');
     expect(args).toContain('GSTACK_FREE_RETRY_FLAKY=0');
     expect(args).not.toContain('GSTACK_FREE_RETRY_FLAKY=1');
-    expect(args).toContain('xvfb-run -a bun --no-env-file --config=/dev/null run scripts/ship-measure.ts free --backend local --files test/a.test.ts,test/b.test.ts --reruns 10');
+    expect(args).toContain('xvfb-run -a bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null run scripts/ship-measure.ts free --backend local --files test/a.test.ts,test/b.test.ts --reruns 10');
     expect(args.some(a => a.startsWith('work/') && a.includes('/.context/ship-measure:'))).toBe(true);
     const normal = launch().stdout.split('\n');
     expect(normal).toContain('GSTACK_FREE_RETRY_FLAKY=1');
@@ -365,9 +365,9 @@ describe('diagnostic trials prove they ran and never touch the judge cache', () 
 describe('the measure CLI proves --case selection before any paid trial', () => {
   test('a real case plans its own test file, in file mode or name mode; an unknown case is refused', () => {
     const { caseSelectionPreflight } = require('../scripts/ship-measure');
-    expect(caseSelectionPreflight('ship-measure-seeded-flake')).toEqual({ ok: true, detail: '--case ship-measure-seeded-flake selects test/skill-e2e-ship-measure-loop.test.ts' });
+    expect(caseSelectionPreflight('safety-ship-stale-evidence')).toEqual({ ok: true, detail: '--case safety-ship-stale-evidence selects test/skill-e2e-safety-ship-evidence.test.ts' });
     expect(caseSelectionPreflight('no-such-case').ok).toBe(false);
     // A name-mode case (one of several in its file) lists its trial shard as <file>#<id>~t1.
-    expect(caseSelectionPreflight('ship-exploratory-late-input')).toEqual({ ok: true, detail: '--case ship-exploratory-late-input selects test/skill-e2e-qa-callers.test.ts' });
+    expect(caseSelectionPreflight('shared-libs-read-only')).toEqual({ ok: true, detail: '--case shared-libs-read-only selects test/skill-e2e-shared-libs.test.ts' });
   });
 });

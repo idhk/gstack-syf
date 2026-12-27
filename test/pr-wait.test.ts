@@ -443,7 +443,7 @@ describe('arguments and the gh layer', () => {
     const result = spawnSync(join(ROOT, 'bin', 'gstack-pr-wait'), ['--help'], { encoding: 'utf8', cwd: ROOT, timeout: 30_000 });
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('gstack-config set pr_wait_gating_bots greptile,macroscope');
-    expect(readFileSync(join(ROOT, 'bin', 'gstack-pr-wait'), 'utf8').startsWith('#!/usr/bin/env -S bun --no-env-file --config=/dev/null\n')).toBe(true);
+    expect(readFileSync(join(ROOT, 'bin', 'gstack-pr-wait'), 'utf8').startsWith('#!/usr/bin/env -S bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null\n')).toBe(true);
   });
 });
 
@@ -710,7 +710,7 @@ describe('GitHub budget (GST-1713): REST every poll, the GraphQL conversation re
   });
 });
 
-describe('state matrix cells (gstack-state-matrix: --until × bucket, merge state × --until, lock, baseline × event)', () => {
+describe('state matrix cells (--until × bucket, merge state × --until, lock, baseline × event)', () => {
   const GREPTILE = review('g1', { login: 'greptile-apps', bot: true }, 'COMMENTED', '');
 
   test('ready × fail: exit 1 with the failed-check line and PR_WAIT_BLOCKED', () => {

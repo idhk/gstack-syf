@@ -58,17 +58,16 @@ for (const name of ['GBRAIN_DATABASE_URL', 'GBRAIN_DIRECT_DATABASE_URL', 'DATABA
   delete process.env[name];
   process.stderr.write(`test-setup: stripped inherited ${name}; tests must not reach a live gbrain\n`);
 }
-// Remote telemetry and supabase/config.sh are gone, so no client has a live
-// endpoint to fall back to. The flag stays set as a guard for any future
-// client (old test runs once left about 554,000 fixture rows in a live backend).
+// Telemetry clients fall back to supabase/config.sh, the live project, when a
+// test leaves GSTACK_SUPABASE_URL unset; that is how about 554,000 test rows
+// reached it. With this set, config.sh yields no endpoint and nothing is sent.
+// test/telemetry-no-live-endpoint.test.ts holds the tripwire.
 process.env.GSTACK_TEST_BLOCK_LIVE_TELEMETRY = '1';
 // One fixture root per test process (GST-1695). TMPDIR (TMP and TEMP on Windows)
 // points at it, so os.tmpdir() here, and $TMPDIR in a child spawned through
 // node:child_process or with this process's env, put each fixture inside it; a
-// Bun.spawn child given no env keeps the TMPDIR this process started with. It carries the fixture marker, so /ship's fetch sweep
-// (lib/review-sweep.ts) never reads a concurrent or leftover run's fixture
-// repositories as a reader's fetch, and this afterAll, which Bun runs once after
-// the last file even when a test timed out before its own cleanup, removes it.
+// Bun.spawn child given no env keeps the TMPDIR this process started with. It carries the fixture marker, and
+// this afterAll, which Bun runs once after the last file even when a test timed out before its own cleanup, removes it.
 // Bun's test runner fires no process exit event; a killed run keeps the marker.
 // A `bun test` whose TMPDIR already sits under a marked directory (an outer
 // run's root, or a shard sandbox from scripts/lib/shard-engine.ts) keeps the
@@ -114,7 +113,7 @@ process.env.GSTACK_STABLE_REPO ??= path.join(os.tmpdir(), `gstack-test-no-stable
 //
 // Deliberately narrow: snapshotting + restoring all of process.env breaks
 // tests that legitimately set per-file env at module top-level (e.g.,
-// domain-skills-storage.test.ts assigns `process.env.GSTACK_HOME` at
+// telemetry-optout.test.ts assigns `process.env.GSTACK_HOME` at
 // import time so the loaded module reads the test sandbox path on first
 // invocation — wiping that on afterEach would route reads at the user's
 // real ~/.gstack and the test would assert on the wrong filesystem).

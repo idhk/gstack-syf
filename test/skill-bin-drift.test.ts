@@ -29,7 +29,7 @@ describe('skill-bin-drift: repository ratchet', () => {
   const allowlist = loadAllowlist(path.join(ROOT, ALLOWLIST_FILE));
 
   test('reads templates, carved sections and Claude-host renders', () => {
-    expect(report.inputs).toEqual(expect.arrayContaining(['learn/SKILL.md.tmpl', 'learn/SKILL.md', 'ship/sections/pr-body.md.tmpl', 'ship/sections/pr-body.md']));
+    expect(report.inputs).toEqual(expect.arrayContaining(['learn/SKILL.md.tmpl', 'learn/SKILL.md', 'review/sections/edge-case-audit.md.tmpl', 'review/sections/edge-case-audit.md']));
     expect(report.calls.length).toBeGreaterThan(500);
     expect(report.binsInvoked.length).toBeGreaterThan(50);
   });
@@ -150,7 +150,7 @@ describe('skill-bin-drift: fixtures', () => {
 
   test('a TS bin with string-literal flags one relative import deep passes; two deep does not count', () => {
     const root = fixture({
-      'bin/gstack-ts-tool': `#!/usr/bin/env -S bun --no-env-file --config=/dev/null\nimport { parse } from '../lib/tool-args';\nparse(process.argv.slice(2));\n`,
+      'bin/gstack-ts-tool': `#!/usr/bin/env -S bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null\nimport { parse } from '../lib/tool-args';\nparse(process.argv.slice(2));\n`,
       'lib/tool-args.ts': `import { deeper } from './tool-deeper';\nexport function parse(argv: string[]) { return argv.includes('--dry-run') || argv.includes("--json") || deeper(argv); }\n`,
       'lib/tool-deeper.ts': `export function deeper(argv: string[]) { return argv.includes('--too-deep'); }\n`,
       'demo/SKILL.md.tmpl': skill('Run `bin/gstack-ts-tool --dry-run --json`, then `bin/gstack-ts-tool --too-deep`.'),

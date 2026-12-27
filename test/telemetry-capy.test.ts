@@ -1,7 +1,7 @@
-/** Capy's own gstack use (GST-3311): an unattended Capy session logs a
- * usage row only when the owner's preferences file opts it in, always at the
+/** Capy's own gstack use (GST-3311): an unattended Capy session sends
+ * telemetry only when the owner's preferences file opts it in, always at the
  * anonymous tier and labelled source=capy unless an eval or CI label wins.
- * The log is local only; a recording curl stub proves nothing is sent. */
+ * Network is stubbed; nothing leaves the box. */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { execSync } from 'child_process';
 import * as fs from 'fs';
@@ -19,6 +19,7 @@ function run(cmd: string, extra: Record<string, string> = {}): string {
     cwd: tmp,
     env: {
       ...process.env as Record<string, string>,
+      GSTACK_TELEMETRY_POLICY: 'upstream',
       HOME: path.join(tmp, 'home'), GSTACK_HOME: tmp, GSTACK_STATE_ROOT: tmp, GSTACK_STATE_DIR: tmp,
       GSTACK_DIR: ROOT, GSTACK_SUPABASE_URL: 'https://telemetry.fixture.invalid', GSTACK_SUPABASE_ANON_KEY: 'fixture',
       GSTACK_TEST_CAPTURE: path.join(tmp, 'sent'),
@@ -34,12 +35,10 @@ function run(cmd: string, extra: Record<string, string> = {}): string {
 function skillEnd(extra: Record<string, string> = {}) {
   return run(`${BIN}/gstack-skill-end --skill review --outcome success --session-id 123-capy --tel-start 1`, extra);
 }
-/** The gstack-telemetry-log rows (v:1) in the local usage log; asserts nothing was uploaded. */
 function sent(): any[] {
-  expect(fs.existsSync(path.join(tmp, 'sent'))).toBe(false);
-  const f = path.join(tmp, 'analytics', 'skill-usage.jsonl');
+  const f = path.join(tmp, 'sent');
   if (!fs.existsSync(f)) return [];
-  return fs.readFileSync(f, 'utf-8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(r => r.v === 1);
+  return fs.readFileSync(f, 'utf-8').split('\n').filter(Boolean).flatMap(b => JSON.parse(b));
 }
 function writePrefs(text: string) { fs.writeFileSync(prefs, text); }
 
@@ -72,7 +71,7 @@ describe.skipIf(process.platform === 'win32')('Capy telemetry opt-in', () => {
     const rows = sent();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ skill: 'review', outcome: 'success', source: 'capy' });
-    expect(rows[0].installation_id ?? null).toBeNull();
+    expect(rows[0]).not.toHaveProperty('installation_id');
     expect(fs.existsSync(path.join(tmp, 'installation-id'))).toBe(false);
   });
 
@@ -95,7 +94,7 @@ describe.skipIf(process.platform === 'win32')('Capy telemetry opt-in', () => {
   test('an eval run and CI keep their own labels on Capy', () => {
     skillEnd({ EVALS_RUN_ID: 'r1', CI: 'true' });
     expect(sent().map(e => e.source)).toEqual(['eval']);
-    fs.rmSync(path.join(tmp, 'sent'), { force: true });
+    fs.rmSync(path.join(tmp, 'sent'));
     fs.rmSync(path.join(tmp, 'analytics'), { recursive: true, force: true }); fs.mkdirSync(path.join(tmp, 'analytics'));
     skillEnd({ CI: 'true' });
     expect(sent().map(e => e.source)).toEqual(['ci']);
@@ -104,9 +103,9 @@ describe.skipIf(process.platform === 'win32')('Capy telemetry opt-in', () => {
   test('telemetry_capy_source: gt labels the row gt; eval and CI still win over it', () => {
     writePrefs('telemetry_capy: anonymous\ntelemetry_capy_source: gt\n');
     skillEnd();
-    expect(sent().map(e => [e.source, e.installation_id ?? null])).toEqual([['gt', null]]);
+    expect(sent().map(e => [e.source, e.installation_id])).toEqual([['gt', undefined]]);
     for (const [extra, label] of [[{ EVALS_RUN_ID: 'r1' }, 'eval'], [{ GSTACK_EVAL_DIR: tmp }, 'eval'], [{ CI: 'true' }, 'ci']] as const) {
-      fs.rmSync(path.join(tmp, 'sent'), { force: true });
+      fs.rmSync(path.join(tmp, 'sent'));
       fs.rmSync(path.join(tmp, 'analytics'), { recursive: true, force: true }); fs.mkdirSync(path.join(tmp, 'analytics'));
       skillEnd(extra);
       expect(sent().map(e => e.source)).toEqual([label]);
@@ -142,7 +141,7 @@ describe.skipIf(process.platform === 'win32')('Capy telemetry opt-in', () => {
     const end = () => run(`${install}/bin/gstack-skill-end --skill plan-ceo-review --outcome success --session-id 123-reader --tel-start 1`, reader);
     end();
     expect(sent().filter(e => e.v === 1).map(e => e.source)).toEqual(['live']);
-    fs.rmSync(path.join(tmp, 'sent'), { force: true });
+    fs.rmSync(path.join(tmp, 'sent'));
     fs.rmSync(path.join(tmp, 'analytics'), { recursive: true, force: true }); fs.mkdirSync(path.join(tmp, 'analytics'));
     fs.writeFileSync(path.join(install, '.git', 'gstack-capy-install.state'), 'fixture\n');
     end();
