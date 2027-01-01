@@ -52,9 +52,15 @@ by the gstack setup script).
 
 ## Setup
 
+Turn on every destructive-command check for this session, in Codex and in
+subagents too; pass on what it says if it isn't `CAREFUL_SESSION=on`:
+```bash
+bash "$HOME/.claude/skills/gstack/careful/bin/careful-session.sh" on
+```
+
 Ask the user which directory to restrict edits to. Use AskUserQuestion:
 
-- Question: "Guard mode: which directory should edits be restricted to? Destructive command warnings are always on. Files outside the chosen path will be blocked from editing."
+- Question: "Guard mode: which directory should edits be restricted to? Destructive command warnings are now on. Files outside the chosen path will be blocked from editing."
 - Text input (not multiple choice) — the user types a path.
 
 Once the user provides a directory path:
@@ -68,11 +74,15 @@ On helper failure, do not claim the boundary is active. Preserve the state and r
 
 Tell the user:
 - "**Guard mode active.** Two protections are now running:"
-- "1. **Destructive command guard** — rm -rf, DROP TABLE, force-push, etc. warn before executing (overridable); catastrophic shapes (recursive delete of /, ~ or a system folder, force-push to main or the default branch, wiping a disk) are hard-denied"
+- "1. **Destructive command guard** — rm -rf, SQL DELETE and DROP TABLE, force-push, etc. warn before executing (overridable); catastrophic shapes (recursive delete of /, ~ or a system folder, force-push to main or the default branch, wiping a disk) are hard-denied"
 - "2. **Edit boundary** — file edits restricted to `<path>/`. Edits outside this directory are blocked."
 - "To remove the persistent edit boundary, run `/unfreeze`. Ending the session stops its hooks but does not delete that boundary."
+- Who the edit boundary restricts: this session only when the helper printed `FREEZE_SCOPE=session`, every session without its own when it printed `shared`. Pass on any `FREEZE_NOTE`.
 
 ## What's protected
 
 See `/careful` for the full list of destructive command patterns and safe exceptions.
+Its SQL rule applies here too: get a yes before any SQL that deletes rows, with
+or without a `WHERE`, through any tool. The hook never sees database or MCP tools,
+or SQL in a file.
 See `/freeze` for how edit boundary enforcement works.

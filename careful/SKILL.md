@@ -27,77 +27,90 @@ hooks:
 
 # /careful — Destructive Command Guardrails
 
-Safety mode is **active**. Every Bash and PowerShell command is checked for
-destructive patterns before running; you can proceed or cancel any warning.
+Safety mode is **active**. You ask before destructive work, whatever tool runs
+it. The hook also checks Bash and PowerShell; the user can approve any ask.
+First run this, for Codex and subagents too, and pass on any answer but
+`CAREFUL_SESSION=on`:
+```bash
+bash "$HOME/.claude/skills/gstack/careful/bin/careful-session.sh" on
+```
 
-## What's protected
+## SQL that deletes rows
 
-Each command in a chain is checked on its own (after `&&`, `sudo`, `xargs`,
-inside `bash -c`).
+Get a yes before any `DELETE` with or without a `WHERE`, `DROP`, `TRUNCATE` or
+`MERGE ... THEN DELETE`, through a shell, a database or MCP tool, a script or a
+migration. A `WHERE` doesn't show that the rows are safe to lose.
+
+1. Count the matching rows and check what depends on them (money owed, cascades).
+2. Show the exact statement, the count and what you found, then wait. The
+   original request is not the yes.
+3. After a yes, run it as shown. If the statement or rows change, ask again.
+
+`SELECT`, schema reads and `EXPLAIN` without `ANALYZE` need no ask. The hook
+never sees database or MCP tools, or SQL in a file (`psql -f cleanup.sql`):
+there, only you ask.
+
+## What the hook checks
+
+Each command in a chain is checked on its own (`&&`, `sudo`, `xargs`,
+`bash -c`). Ask before other destructive commands too.
 
 | Asks before | Example |
 |-------------|---------|
 | `rm -r` of anything but scratch (see below) | `rm -rf /var/data` |
-| Deleting outside the session folder: `rm`, find's delete actions, `rsync --delete`, `shred`, `unlink` | `rm -f ~/notes.txt` |
-| `DROP TABLE`/`DATABASE` through a SQL client; SQL `TRUNCATE` | `psql -c "DROP TABLE users"` |
+| Deleting or emptying files outside the session folder: `rm`, find's delete actions, `rsync --delete`, `shred`, `unlink`, `truncate -s 0`, deletes in inline Python or Node | `rm -f ~/notes.txt` |
+| SQL `DELETE`, `TRUNCATE`, `DROP TABLE`/`DATABASE` through a SQL client | `psql -c "DELETE FROM users WHERE id = 7"` |
 | Force-push (`-f`, `+ref`, `--force-with-lease`); remote branch delete | `git push -f origin feature` |
-| `reset --hard`, `checkout -f`/`-- paths`, `restore`, `clean -f` when there is work to lose; `stash drop`, `worktree remove --force` | `git clean -fdx` |
+| `reset --hard`, `checkout -f`/`-- paths`, `restore`, `clean -f`/`-i` when there is work to lose; `stash drop`, `worktree remove --force` | `git clean -fdx` |
 | History rewrites (`filter-branch`, BFG, `reflog expire --expire=now`) | |
-| Database resets (`prisma migrate reset`, `dropdb`, `FLUSHALL`, `DELETE FROM` with no `WHERE`) | |
+| Database resets (`prisma migrate reset`, `dropdb`, `FLUSHALL`) | |
 | Cloud deletes (`terraform destroy`, `aws`/`gcloud`/`az` delete; not dry runs) | |
 | `kubectl delete`, `docker rm -f`, `docker system prune` | |
 
+**It can't see** deletes in a script or program, a path another program
+works out, new content over an old file, or branches moved in another
+repository: there, only you ask. A plain `rm` inside the session folder never
+asks, even for one Git doesn't have.
+
 ## PowerShell and cmd (Windows)
 
-The hook also checks the PowerShell tool (Claude Code's main Windows shell)
-and any `pwsh`/`powershell`/`cmd` launched from Bash. Matching ignores case,
-covers aliases in command position, accepts parameter prefixes (`-r`, `-fo`)
-and strips cmd `^` escapes. All rows above apply there too.
+The hook also checks the PowerShell tool and any `pwsh`/`powershell`/`cmd`
+launched from Bash, in any case, with aliases, short parameters (`-r`, `-fo`)
+and cmd `^` escapes.
 
 | Pattern | Example |
 |---------|---------|
 | `Remove-Item`/`rm`/`ri`/`del`/`erase`/`rd`/`rmdir` + `-Recurse` or `-Force` | `gci \| ri -r -fo` |
 | cmd `rd /s`, `rmdir /s`, `del /s`, `erase /s` | `cmd /c rd /s /q C:\proj` |
 | `Format-Volume`, `Clear-Disk`, `Clear-Content`, `[IO.Directory]::Delete`, `[IO.File]::Delete` | `Clear-Disk -Number 1` |
-| `-EncodedCommand`, `iex`, `Start-Process` of a shell, `& $cmd` (can't be inspected) | `irm $url \| iex` |
+| `-EncodedCommand`, `iex`, `Start-Process` of a shell, `& $cmd` | `irm $url \| iex` |
 
-**Best-effort on PowerShell.** String matching can't see a command built at
-runtime. For a hard stop, add Claude Code permission deny rules, which parse
-PowerShell and its aliases: `"deny": ["PowerShell(Remove-Item *)"]` in
-`.claude/settings.json`. The hook runs through `bash`, so Windows needs Git Bash.
+**Best-effort on PowerShell.** It can't see a command built at runtime. For a
+hard stop, add a Claude Code deny rule: `"deny": ["PowerShell(Remove-Item *)"]`
+in `.claude/settings.json`. Windows needs Git Bash.
 
 ## Safe exceptions
 
 A recursive delete never asks when every target is scratch: under `/tmp/` or
 `/var/tmp/`, a `$(mktemp)` variable, a relative path after `cd` into scratch, a
-cache (`~/.cache`, `~/.npm` and the like), or a build artifact
-(`node_modules`, `dist`, `build`, `.next`, `.venv` and the like). A path containing `..` is never scratch.
+cache (`~/.cache`, `~/.npm`, etc.), or a build artifact
+(`node_modules`, `dist`, `build`, `.next`, `.venv`, etc.). A path containing `..` is never scratch.
 
-## How it works
+## HIGH tier: denied, not asked
 
-The hook checks each command against the patterns above and returns
-`permissionDecision: "ask"` (nested under `hookSpecificOutput`) with a reason.
-You can always approve an ask and proceed.
+A recursive delete of `/`, `~`, a system folder or `~/.ssh`-style personal
+folder; a force-push to `main`, `master` or the **default branch**
+(`--force-with-lease` is never HIGH); a disk wipe (`dd of=/dev/sda`, `mkfs`).
 
-## HIGH tier (hard deny)
-
-**Denied**, not asked: a recursive delete of `/`, `~`, a system folder or
-`~/.ssh`-style personal folder; a force-push to `main`, `master` or the
-**default branch** (`--force-with-lease` is never HIGH); a disk wipe
-(`dd of=/dev/sda`, `mkfs`). Best-effort, not a policy boundary: you can still
-run the command yourself.
-
-## Project patterns (additive only)
+## Project patterns
 
 Add warn rules — one POSIX ERE per line, `#` comments OK — in
 `~/.gstack/careful-patterns.txt` (global) or
-`~/.gstack/projects/<slug>/careful-patterns.txt` (per-project). Consulted
-after the built-in families, so config can only ADD rules, never suppress a
-baseline warning. Invalid regex lines are skipped.
+`~/.gstack/projects/<slug>/careful-patterns.txt` (per-project). They only
+add rules. Invalid lines are skipped.
 
-## Always on
+## Without /careful
 
-`./setup` registers this check for every session (`destructive_guard`), so it
-runs even when /careful is never loaded; /guard still adds the edit boundary.
-Turn it off with `gstack-config set destructive_guard off`; /careful's own
-hooks then last until the conversation ends.
+Other sessions only refuse wiping a disk, the home folder, or a system or
+personal folder. To run every check everywhere: `gstack-config set destructive_guard on`
+(`off`: none).

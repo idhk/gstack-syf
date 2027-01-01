@@ -40,7 +40,7 @@ function fixture(consent: Consent) {
     fs.writeFileSync(path.join(legacy, 'config.yaml'), 'codex_reviews: disabled\n');
   }
   const log = `printf '%s\\n' "$(basename "$0") $*" >> '${launches}'`;
-  fs.writeFileSync(path.join(stubs, 'codex'), `#!/usr/bin/env bash\n${log}\ncat >/dev/null\necho 'stub codex review'\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(stubs, 'codex'), `#!/usr/bin/env bash\ncase " $* " in *" mcp list "*) echo '[]'; exit 0 ;; esac\n${log}\ncat >/dev/null\necho 'stub codex review'\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(stubs, 'claude'), `#!/usr/bin/env bash\n${log}\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"stub"}'\n`, { mode: 0o755 });
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(OPENAI|ANTHROPIC|CODEX|GEMINI|GOOGLE)_|^GSTACK_(STATE_ROOT|HOME|STATE_DIR|OUTSIDE_RUNNER|OFFLINE)$/.test(k)) env[k] = v;
@@ -222,7 +222,7 @@ describe('API sends: gstack-outside-voice and the unattended runner', () => {
     const plan = path.join(f.dir, 'plan.md');
     fs.writeFileSync(plan, SMALL_PLAN);
     const out = path.join(f.dir, 'run');
-    const r = spawnSync(process.execPath, [path.join(BIN, 'gstack-autoplan'), 'next', '--out', out, '--plan', plan, '--no-ui'],
+    const r = spawnSync(process.execPath, [path.join(BIN, 'gstack-autoplan'), 'next', '--out', out, '--plan', plan, '--full', '--no-ui'],
       { cwd: ROOT, env: { ...f.env, [SESSION_KIND]: 'un' + 'attended', GSTACK_EPHEMERAL: '1' }, encoding: 'utf8', timeout: 120_000 });
     return { r, out, run: () => JSON.parse(fs.readFileSync(path.join(out, 'run.json'), 'utf8')) };
   }

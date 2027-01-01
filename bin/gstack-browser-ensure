@@ -2,7 +2,7 @@
 # gstack-browser-ensure — install gstack's own Chromium on first use.
 #
 # Usage:
-#   gstack-browser-ensure [--check] [--quiet] [--with-deps]
+#   gstack-browser-ensure [--check] [--quiet] [--with-deps] [--run-with]
 #
 # The Capy installer (bin/gstack-capy-install) and `./setup --no-browser` skip
 # the Chromium download so planning-only machines never pay for it; the browse
@@ -16,6 +16,8 @@
 #   --check      probe only; never install (exit 1 when Chromium is unavailable)
 #   --quiet      print only the final line
 #   --with-deps  pass --with-deps to the Playwright installer (needs sudo)
+#   --run-with   on success, first print `RUN_WITH <command>`: put that command
+#                before a Playwright script's path to run it with this browser
 #
 # Last line on stdout: `BROWSER_OK <engine> <chromium version>` (exit 0) or
 # `BROWSER_UNAVAILABLE <reason>` with a fix line (exit 1; code
@@ -45,13 +47,14 @@ if [ ! -e "$ROOT/package.json" ] && [ -f "$ROOT/.source-path" ] && [ ! -L "$ROOT
   fi
 fi
 DOCS="https://github.com/garrytan/gstack/blob/main/docs/troubleshooting.md#browser-ensure-failed"
-CHECK=0 QUIET=0 WITH_DEPS=""
+CHECK=0 QUIET=0 WITH_DEPS="" RUN_WITH=0
 for _arg in "$@"; do
   case "$_arg" in
     --check) CHECK=1 ;;
     --quiet) QUIET=1 ;;
     --with-deps) WITH_DEPS="--with-deps" ;;
-    -h|--help) sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --run-with) RUN_WITH=1 ;;
+    -h|--help) sed -n '3,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "gstack-browser-ensure: unknown argument '$_arg'" >&2; exit 2 ;;
   esac
 done
@@ -66,7 +69,7 @@ TIMEOUT="${GSTACK_PLAYWRIGHT_INSTALL_TIMEOUT:-600}"
 case "$TIMEOUT" in ''|*[!0-9]*) TIMEOUT=600 ;; esac
 [ "$TIMEOUT" -gt 0 ] 2>/dev/null || TIMEOUT=600
 
-PROBE='process.exitCode = 1; const fs = require("fs"); let stage = "launch"; let b; let timedOut = false; const mark = (s) => { stage = s; console.error("GSTACK_PROBE_STAGE=" + s); }; const abortTimeout = () => { timedOut = true; console.error("GSTACK_PROBE_TIMEOUT=1"); try { const p = b && typeof b.process === "function" && b.process(); if (p) p.kill("SIGKILL"); } catch {} process.exit(124); }; const probeMs = Number(process.env.GSTACK_BROWSER_PROBE_TIMEOUT_MS) > 0 ? Number(process.env.GSTACK_BROWSER_PROBE_TIMEOUT_MS) : 90000; const wd = setTimeout(abortTimeout, probeMs); process.on("SIGTERM", abortTimeout); (async () => { const isRoot = typeof process.getuid === "function" && process.getuid() === 0; const chromiumSandbox = process.platform !== "win32" && process.env.GSTACK_CHROMIUM_NO_SANDBOX !== "1" && !process.env.CI && !process.env.CONTAINER && !isRoot && !fs.existsSync("/.dockerenv"); const launchOpts = { timeout: 30000, chromiumSandbox, handleSIGTERM: false, ...(process.env.GSTACK_CHROMIUM_PATH ? { executablePath: process.env.GSTACK_CHROMIUM_PATH } : {}) }; const { chromium } = require(process.cwd() + "/node_modules/playwright"); mark("launch"); b = await chromium.launch(launchOpts); mark("navigate"); let ver = ""; try { const p = await b.newPage(); await p.setContent("<title>gstack smoke test</title><h1>Ready</h1>", { timeout: 10000 }); if (await p.title() !== "gstack smoke test") throw new Error("smoke render returned the wrong title"); ver = b.version(); } catch (navErr) { try { await b.close(); } catch {} throw navErr; } mark("close"); await b.close(); stage = "ok"; clearTimeout(wd); if (!timedOut) console.log("RENDER_OK " + ver); })().then(() => { clearTimeout(wd); process.exit(0); }, e => { clearTimeout(wd); console.error(String(e && e.message || e)); console.error("GSTACK_PROBE_STAGE=" + stage); process.exit(1); });'
+PROBE='process.exitCode = 1; const fs = require("fs"); let stage = "launch"; let b; let timedOut = false; const mark = (s) => { stage = s; console.error("GSTACK_PROBE_STAGE=" + s); }; const probeMs = Number(process.env.GSTACK_BROWSER_PROBE_TIMEOUT_MS) > 0 ? Number(process.env.GSTACK_BROWSER_PROBE_TIMEOUT_MS) : 90000; const closeTimeoutMs = Math.min(Number(process.env.GSTACK_PW_CLOSE_TIMEOUT_MS) > 0 ? Number(process.env.GSTACK_PW_CLOSE_TIMEOUT_MS) : 10000, 10000, probeMs); const killBrowser = () => { try { const p = b && typeof b.process === "function" && b.process(); if (p) p.kill("SIGKILL"); } catch {} }; const closeBrowser = async () => { let t; const timeout = new Promise((resolve) => { t = setTimeout(() => resolve("timeout"), closeTimeoutMs); }); try { const r = await Promise.race([Promise.resolve().then(() => b.close()), timeout]); if (r === "timeout") killBrowser(); } finally { clearTimeout(t); } }; const abortTimeout = () => { timedOut = true; console.error("GSTACK_PROBE_TIMEOUT=1"); killBrowser(); process.exit(124); }; const wd = setTimeout(abortTimeout, probeMs); process.on("SIGTERM", abortTimeout); (async () => { const isRoot = typeof process.getuid === "function" && process.getuid() === 0; const chromiumSandbox = process.env.GSTACK_CHROMIUM_NO_SANDBOX !== "1" && !process.env.CI && !process.env.CONTAINER && !isRoot && !fs.existsSync("/.dockerenv"); const launchOpts = { timeout: 30000, handleSIGTERM: false, ...(process.env.GSTACK_CHROMIUM_PATH ? { executablePath: process.env.GSTACK_CHROMIUM_PATH } : {}) }; const { chromium } = require(process.cwd() + "/node_modules/playwright"); let ver = ""; const tryOnce = async (chromiumSandbox) => { mark("launch"); b = await chromium.launch({ ...launchOpts, chromiumSandbox }); mark("navigate"); try { const p = await b.newPage(); await p.setContent("<title>gstack smoke test</title><h1>Ready</h1>", { timeout: 10000 }); if (await p.title() !== "gstack smoke test") throw new Error("smoke render returned the wrong title"); ver = b.version(); } catch (navErr) { try { await b.close(); } catch {} throw navErr; } mark("close"); await closeBrowser(); mark("ok"); }; const probe = async () => { try { await tryOnce(chromiumSandbox); } catch (err) { if (process.platform !== "win32" || !chromiumSandbox) throw err; if (err && err.name === "TimeoutError") { err.message += "\nSomething on this computer, such as security software, may block the Chromium sandbox. To check, set GSTACK_CHROMIUM_NO_SANDBOX=1 and run it again. Keep that only for pages you trust."; throw err; } const first = stage; await tryOnce(false).catch(() => { stage = first; throw err; }); } }; await probe(); stage = "ok"; clearTimeout(wd); if (!timedOut) console.log("RENDER_OK " + ver); })().then(() => { clearTimeout(wd); process.exit(0); }, e => { clearTimeout(wd); console.error(String(e && e.message || e)); console.error("GSTACK_PROBE_STAGE=" + stage); process.exit(1); });'
 
 # probe — sets PROBE_OUT, PROBE_STAGE and PROBE_RC; ENGINE names the runtime used.
 probe() {
@@ -84,8 +87,8 @@ probe() {
     else PROBE_OUT=$(cd "$ROOT" && node -e "$PROBE" </dev/null 2>&1); PROBE_RC=$?; fi
   elif command -v bun >/dev/null 2>&1; then
     ENGINE=bun
-    if [ -n "$tcmd" ]; then PROBE_OUT=$(cd "$ROOT" && $tcmd bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" -e "$PROBE" </dev/null 2>&1); PROBE_RC=$?
-    else PROBE_OUT=$(cd "$ROOT" && bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" -e "$PROBE" </dev/null 2>&1); PROBE_RC=$?; fi
+    if [ -n "$tcmd" ]; then PROBE_OUT=$(cd "$ROOT" && $tcmd bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" -e "$PROBE" </dev/null 2>&1); PROBE_RC=$?
+    else PROBE_OUT=$(cd "$ROOT" && bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" -e "$PROBE" </dev/null 2>&1); PROBE_RC=$?; fi
   else
     fail "neither node nor bun is on PATH to launch Chromium" "install Node.js (https://nodejs.org) or Bun, then re-run $0"
   fi
@@ -156,7 +159,7 @@ elf_missing_interp() {
   if command -v node >/dev/null 2>&1; then
     node -e "$js" "$bin" >/dev/null 2>&1
   elif command -v bun >/dev/null 2>&1; then
-    bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" -e "$js" "$bin" >/dev/null 2>&1
+    bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" -e "$js" "$bin" >/dev/null 2>&1
   else
     return 1
   fi
@@ -184,7 +187,7 @@ is_missing_libs_err() {
   return 1
 }
 is_sandbox_err() {
-  printf '%s' "$1" | grep -qiE 'No usable sandbox|Chromium sandboxing failed|apparmor_restrict_unprivileged_userns|unprivileged user namespaces|crbug\.com/357670|crbug\.com/638180|SUID sandbox helper binary|Running as root without --no-sandbox'
+  printf '%s' "$1" | grep -qiE 'No usable sandbox|Chromium sandboxing failed|apparmor_restrict_unprivileged_userns|unprivileged user namespaces|crbug\.com/357670|crbug\.com/638180|SUID sandbox helper binary|Running as root without --no-sandbox|may block the Chromium sandbox'
 }
 log_probe_err() {
   local body
@@ -200,7 +203,9 @@ fail_probe() {
   log_probe_err
   detail=$(first_line "$PROBE_OUT")
   mself=$(mask_home "$0")
-  if [ "$PROBE_STAGE" = "navigate" ]; then
+  if printf '%s' "$PROBE_OUT" | grep -q 'may block the Chromium sandbox'; then
+    fail "Chromium did not start with its sandbox via $ENGINE${detail:+ ($detail)}" "something on this computer, such as security software, may block the sandbox. To check, run GSTACK_CHROMIUM_NO_SANDBOX=1 $mself, and keep that setting only for pages you trust"
+  elif [ "$PROBE_STAGE" = "navigate" ]; then
     if is_timeout_rc "$PROBE_RC"; then
       fail "Chromium launched but page navigation timed out after 90s via $ENGINE" "re-run $mself"
     fi
@@ -226,6 +231,12 @@ fail_probe() {
   fi
 }
 ok() {
+  if [ "$RUN_WITH" -eq 1 ]; then
+    local modules="$ROOT/node_modules" runtime=node
+    if command -v cygpath >/dev/null 2>&1; then modules=$(cygpath -m "$modules"); fi
+    [ "$ENGINE" = node ] || runtime="bun --no-env-file --config=${GSTACK_BUN_CONFIG:-/dev/null} --tsconfig-override=${GSTACK_BUN_CONFIG:-/dev/null}"
+    printf "RUN_WITH NODE_PATH='%s' %s\\n" "$(printf '%s' "$modules" | sed "s/'/'\\\\''/g")" "$runtime"
+  fi
   echo "BROWSER_OK $ENGINE $(printf '%s\n' "$PROBE_OUT" | sed -n 's/^RENDER_OK //p' | head -1 | tr -cd '0-9.' | cut -c1-20)"
   exit 0
 }

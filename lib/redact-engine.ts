@@ -89,6 +89,8 @@ export interface ScanOptions {
    * Defaults to `process.env`; pass `{}` to scan without one.
    */
   processEnv?: Record<string, string | undefined>;
+  /** Look for this one rule (its id in PATTERNS) instead of all of them. */
+  only?: string;
 }
 
 export interface ScanResult {
@@ -404,7 +406,7 @@ function scanInternal(input: string, opts: ScanOptions, spans?: Map<Finding, Ori
   // Dedup by (id, original-offset) so overlapping global matches don't double-count.
   const seen = new Set<string>();
   // GST-4104: the spans of secret findings from rules other than env.kv*, so a
-  // declaration rule (env.kv.js, env.kv.go) whose whole literal is exactly one
+  // declaration rule (env.kv.json, env.kv.js, env.kv.go) whose whole literal is exactly one
   // of them stays quiet: a provider key in `const apiKey = "<key>"` reports as
   // its provider rule alone, and allowlisting that rule clears it, while a
   // literal that holds more (`"<key>" + "<other>"`) keeps the declaration
@@ -412,6 +414,7 @@ function scanInternal(input: string, opts: ScanOptions, spans?: Map<Finding, Ori
   const covered = new Set<string>();
 
   for (const pat of PATTERNS) {
+    if (opts.only !== undefined && pat.id !== opts.only) continue;
     const re = new RegExp(pat.regex.source, withFlags(pat.regex.flags));
     let m: RegExpExecArray | null;
     while ((m = re.exec(normalized)) !== null) {
@@ -563,7 +566,7 @@ const PUBLIC_ENV_NAME = /(^|_)PUBLIC(_|$)/i;
 /** gstack's own credential-named variables whose values are not secrets (bin/gstack-brain-lock.sh sets the lock token). */
 export const NON_SECRET_ENV_NAMES: ReadonlySet<string> = new Set(["GSTACK_BRAIN_LOCK_TOKEN"]);
 const MIN_ENV_VALUE_LENGTH = 8;
-const DECLARATION_RULES = new Set(["env.kv.js", "env.kv.go"]);
+const DECLARATION_RULES = new Set(["env.kv.json", "env.kv.js", "env.kv.go"]);
 
 /**
  * The (name, value) pairs of `env` worth scanning for by value: credential-named
@@ -702,9 +705,8 @@ const MARKER_ONLY_PATTERN_IDS = new Set(["pem.private_key", "gcp.service_account
 
 /**
  * Replace EVERY finding's span with `<REDACTED-{id}>`, regardless of tier or
- * autoRedactable. For machine egress surfaces (telemetry error_message,
- * #1947) where structure preservation doesn't matter and fail-closed beats
- * fidelity. Returns null — caller must drop the whole payload — when:
+ * autoRedactable. For machine egress surfaces where structure preservation
+ * doesn't matter and fail-closed beats fidelity. Returns null — caller must drop the whole payload — when:
  *   - any finding's span cannot be located, or
  *   - any finding matched a marker-only pattern (PEM / GCP service-account
  *     JSON): their regexes capture the header, not the key material, so a
@@ -882,6 +884,18 @@ function lineContaining(body: string, offset: number): string {
 }
 
 // ── Exit-code helper for the CLI shim ─────────────────────────────────────────
+
+/** Text that names a password or key and gives a value for it, in words no pattern may recognize ("the password is …"). */
+export const NAMED_CREDENTIAL = /(?:pass(?:word|wd|phrase|code)|secret|token|api[ _-]?key|credentials?)["'`*]*\s*(?:is|[:=])\s*["'`*]*\S{8,}/i;
+
+/**
+ * Whether a MEDIUM finding may be a key or password, for text going to the user's own model or log. Their email, phone
+ * number or wording is not one, except beside a named password: that finding is then the only thing that stops it.
+ */
+export function mayHoldCredential(result: ScanResult, text: string): boolean {
+  const medium = result.findings.filter((f) => f.severity === "MEDIUM");
+  return medium.some((f) => f.category === "secret") || (medium.length > 0 && NAMED_CREDENTIAL.test(text));
+}
 
 /** 0 clean, 2 MEDIUM present (no HIGH), 3 HIGH present. WARN does not gate. */
 export function exitCodeFor(result: ScanResult): 0 | 2 | 3 {

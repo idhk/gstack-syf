@@ -58,7 +58,7 @@ function runBash(lines: string[], env: Record<string, string> = {}): string {
 
 /** `skipAside` is the value GSTACK_SKIP_ASIDE carries in the environment;
  *  omitted means unset. Only the literal "1" is the opt-out. */
-type SiteOpts = { aside: boolean; reason: string; skipAside?: string };
+type SiteOpts = { aside: boolean; reason: string; skipAside?: string; platform?: string };
 
 function siteEnv(opts: SiteOpts): Record<string, string> {
   return opts.skipAside === undefined ? {} : { GSTACK_SKIP_ASIDE: opts.skipAside };
@@ -70,6 +70,8 @@ function runHint(opts: SiteOpts): string {
     'log() { echo "$@"; }',
     `ASIDE_PRESENT=${opts.aside ? 1 : 0}`,
     COMMAND_SHADOW,
+    `PLATFORM=${JSON.stringify(opts.platform ?? 'Darwin')}`,
+    'uname() { echo "$PLATFORM"; }',
     `_PW_FAIL_REASON=${JSON.stringify(opts.reason)}`,
     extractFn('_browser_hint'),
     '_browser_hint',
@@ -136,10 +138,19 @@ describe('setup: _browser_hint', () => {
     expect(extractFn('_browser_hint')).toContain('[ "${GSTACK_SKIP_ASIDE:-}" != "1" ] && command -v aside');
   });
 
-  test('GSTACK_SKIP_ASIDE=1 with Aside on PATH, bootstrap fine → treated as Aside absent: the fallback line, never Aside (primary)', () => {
+  test('GSTACK_SKIP_ASIDE=1 with Aside on PATH, bootstrap fine → gstack browser, Aside named as skipped, never Aside (primary)', () => {
     const out = runHint({ aside: true, reason: '', skipAside: '1' });
-    expect(out).toContain('browser: gstack browser (fallback). Install Aside for the primary path: aside.com (macOS 15+)');
+    expect(out).toContain('browser: gstack browser; Aside skipped by request (GSTACK_SKIP_ASIDE=1)');
     expect(out).not.toContain('Aside (primary)');
+  });
+
+  test('GSTACK_SKIP_ASIDE=1 never asks to install Aside, whatever happened to the bundled browser', () => {
+    for (const aside of [true, false]) for (const reason of ['', 'chromium-install', 'skipped']) {
+      const out = runHint({ aside, reason, skipAside: '1' });
+      expect(out).toContain('Aside skipped by request (GSTACK_SKIP_ASIDE=1)');
+      expect(out).not.toMatch(/install aside|aside\.com/i);
+      if (reason) expect(out).toContain('re-run ./setup');
+    }
   });
 
   test('GSTACK_SKIP_ASIDE=1 with Aside on PATH, bootstrap failed → none available; Aside is not promised', () => {
@@ -167,6 +178,28 @@ describe('setup: _browser_hint treats GSTACK_SKIP_PLAYWRIGHT as a request, not a
   });
 });
 
+describe('setup: _browser_hint suggests Aside only on macOS', () => {
+  for (const platform of ['Linux', 'MINGW64_NT-10.0']) {
+    test(`${platform}, bootstrap fine → gstack browser, no Aside`, () => {
+      const out = runHint({ aside: false, reason: '', platform });
+      expect(out.trim()).toBe('browser: gstack browser');
+      expect(out).not.toMatch(/aside/i);
+    });
+
+    test(`${platform}, bootstrap skipped → Chromium remedy only, no Aside`, () => {
+      const out = runHint({ aside: false, reason: 'skipped', platform });
+      expect(out).toContain('Chromium install skipped by request (GSTACK_SKIP_PLAYWRIGHT=1); re-run ./setup without the flag');
+      expect(out).not.toMatch(/aside/i);
+    });
+
+    test(`${platform}, bootstrap failed → Chromium remedy only, no Aside`, () => {
+      const out = runHint({ aside: false, reason: 'chromium-install', platform });
+      expect(out).toContain('Chromium bootstrap: chromium-install; fix the bootstrap and re-run ./setup');
+      expect(out).not.toMatch(/aside/i);
+    });
+  }
+});
+
 describe('setup: Chromium bootstrap summary is Aside-aware', () => {
   test('Aside present → skills keep running in Aside, only the fallback is missing, /pair-agent excepted', () => {
     const out = runSummary({ aside: true, reason: 'chromium-install' });
@@ -182,7 +215,7 @@ describe('setup: Chromium bootstrap summary is Aside-aware', () => {
     const out = runSummary({ aside: false, reason: 'chromium-install' });
     expect(out).toContain('Browser unavailable: Chromium bootstrap did not complete (chromium-install)');
     expect(out).toContain('Skills that need it:');
-    for (const skill of ['/qa', '/qa-only', '/design-review', '/browse', 'make-pdf', '/pair-agent']) {
+    for (const skill of ['/canary', '/browse', 'make-pdf', '/pair-agent']) {
       expect(out).toContain(skill);
     }
     expect(out).not.toContain('Aside is installed');

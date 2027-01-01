@@ -118,6 +118,17 @@ describe('resolveProxy precedence', () => {
     expect(socks.warning).toContain('missing host');
   });
 
+  test('a scheme browse does not support, written without slashes, warns; a host or user of that name is still a proxy (#3456)', () => {
+    for (const scheme of ['socks', 'socks4', 'socks4a', 'ftp', 'ws', 'wss', 'SOCKS4']) {
+      const resolved = resolveProxy(null, { HTTPS_PROXY: [scheme, 'bob', 'pw@proxy.corp:1080'].join(':') });
+      expect(resolved.url, scheme).toBeNull();
+      expect(resolved.warning, scheme).toContain('HTTPS_PROXY');
+      expect(resolved.warning, scheme).not.toContain('pw');
+    }
+    expect(resolveProxy(null, { HTTPS_PROXY: 'socks4:1080' }).url).toBe('http://socks4:1080/');
+    expect(resolveProxy(null, { HTTPS_PROXY: ['ftp', 'pw@proxy.corp:3128'].join(':') }).url).toBe(['http://ftp', 'pw@proxy.corp:3128/'].join(':'));
+  });
+
   test('a scheme-less standard variable with credentials beside BROWSE_PROXY_USER is refused like its http:// spelling: mixed credential sources stay a hard error', () => {
     for (const value of ['bob:pw@proxy.corp:3128', ['http://bob', 'pw@proxy.corp:3128'].join(':')]) {
       expect(() => resolveProxy(null, { HTTPS_PROXY: value, BROWSE_PROXY_USER: 'alice' }), value).toThrow(/pick one source/);
@@ -141,6 +152,16 @@ describe('resolveProxy precedence', () => {
       expect(resolved.warning).toContain('BROWSER.md#proxy-from-environment');
       expect(resolved.warning, value).not.toContain('secret');
     }
+  });
+
+  test('the warning says where traffic goes: direct on Linux and in public-only mode, the system proxy settings on macOS and Windows', () => {
+    const env = { HTTPS_PROXY: 'ftp://proxy.corp:21' };
+    const system = 'so browse sets no proxy, but the system proxy settings can still apply. fix: ';
+    for (const platform of ['darwin', 'win32'] as const) {
+      expect(extractGlobalFlags(['text'], env, platform).proxyWarning).toContain(system);
+      expect(resolveProxy(null, env, true, platform).warning).toContain('so browse connects directly. fix: ');
+    }
+    expect(extractGlobalFlags(['text'], env, 'linux').proxyWarning).toContain('so browse connects directly. fix: ');
   });
 
   test('--proxy and BROWSE_PROXY_URL are explicit and still fail closed, scheme required', () => {
@@ -259,7 +280,7 @@ describe('proxyMismatchLines', () => {
   });
 
   test('a direct session meeting an env-proxied daemon names the daemon variable', () => {
-    const lines = proxyMismatchLines(extractGlobalFlags(['text'], {}), state(proxied), {})!;
+    const lines = proxyMismatchLines(extractGlobalFlags(['text'], {}, 'linux'), state(proxied), {}, 'linux')!;
     expect(lines[0]).toContain('(HTTPS_PROXY differs)');
     expect(lines[2]).toBe('  session: no proxy');
     expect(lines[3]).toContain("or run this session with the daemon's HTTPS_PROXY");
@@ -267,18 +288,18 @@ describe('proxyMismatchLines', () => {
 
   test('an explicit direct session meeting a system-proxy daemon (macOS/Windows) names BROWSE_PROXY_URL and offers stop or unset (#3440)', () => {
     const env = { BROWSE_PROXY_URL: 'direct' };
-    const lines = proxyMismatchLines(extractGlobalFlags(['text'], env, 'darwin'), state(), env)!;
+    const lines = proxyMismatchLines(extractGlobalFlags(['text'], env, 'darwin'), state(), env, 'darwin')!;
     expect(lines[0]).toContain('(BROWSE_PROXY_URL differs)');
-    expect(lines[1]).toBe('  daemon:  no proxy');
+    expect(lines[1]).toBe('  daemon:  the system proxy settings');
     expect(lines[2]).toBe('  session: no proxy (BROWSE_PROXY_URL=direct)');
     expect(lines[3]).toBe("fix: run 'browse stop' to restart the daemon with this session's proxy settings, or unset BROWSE_PROXY_URL to use the running daemon with the system proxy settings.");
   });
 
   test('a default session meeting an explicit-direct daemon (macOS/Windows) shows the daemon opt-out and offers stop or direct (#3440)', () => {
-    const lines = proxyMismatchLines(extractGlobalFlags(['text'], {}, 'darwin'), state({ proxyDirect: true }), {})!;
+    const lines = proxyMismatchLines(extractGlobalFlags(['text'], {}, 'darwin'), state({ proxyDirect: true }), {}, 'darwin')!;
     expect(lines[0]).toContain('(BROWSE_PROXY_URL differs)');
     expect(lines[1]).toBe('  daemon:  no proxy (BROWSE_PROXY_URL=direct)');
-    expect(lines[2]).toBe('  session: no proxy');
+    expect(lines[2]).toBe('  session: the system proxy settings');
     expect(lines[3]).toContain('or set BROWSE_PROXY_URL=direct to use the running daemon without a proxy');
   });
 
@@ -290,6 +311,26 @@ describe('proxyMismatchLines', () => {
     expect(lines[3]).not.toContain('BROWSE_PROXY_URL=direct');
     const linux = proxyMismatchLines(extractGlobalFlags(['text'], env, 'linux'), state(), env, 'linux')!;
     expect(linux[3]).toContain('or set BROWSE_PROXY_URL=direct to use the running daemon without a proxy');
+  });
+
+  // Rebuilt from gstack#5884 by @notsoravii (#3456).
+  test('doing what the macOS/Windows remedy says once is enough, whatever else is set', () => {
+    const p = 'http://proxy.example:3128';
+    const cases: Array<[NodeJS.Platform, Record<string, string>, string]> = [
+      ['darwin', { BROWSE_PROXY_URL: 'direct', HTTPS_PROXY: p }, 'BROWSE_PROXY_URL and HTTPS_PROXY'],
+      ['darwin', { BROWSE_PROXY_URL: p, ALL_PROXY: p }, 'BROWSE_PROXY_URL and ALL_PROXY'],
+      ['darwin', { HTTPS_PROXY: p, http_proxy: p, NO_PROXY: 'a.example' }, 'HTTPS_PROXY and http_proxy'],
+      ['darwin', { HTTPS_PROXY: p, https_proxy: p, all_proxy: p }, 'HTTPS_PROXY, https_proxy, and all_proxy'],
+      ['win32', { HTTPS_PROXY: p, https_proxy: p, HTTP_PROXY: p, http_proxy: p }, 'HTTPS_PROXY and HTTP_PROXY'],
+    ];
+    for (const [platform, env, named] of cases) {
+      const flags = extractGlobalFlags(['text'], env, platform);
+      expect(proxyMismatchLines(flags, state(), env, platform)![3]).toContain(`or unset ${named} to use the running daemon`);
+      const gone = named.split(/, and |, | and /).map(n => (platform === 'win32' ? n.toLowerCase() : n));
+      const left = Object.fromEntries(Object.entries(env).filter(([n]) => !gone.includes(platform === 'win32' ? n.toLowerCase() : n)));
+      expect(extractGlobalFlags(['text'], left, platform).configHash, named).toBe(extractGlobalFlags(['text'], {}, platform).configHash);
+      expect(flags.configHash, named).not.toBe(extractGlobalFlags(['text'], {}, platform).configHash);
+    }
   });
 
   test('a credentialed proxy is redacted on both sides', () => {

@@ -43,7 +43,6 @@ export const META_COMMANDS = new Set([
   'state',
   'frame',
   'ux-audit',
-  'domain-skill',
   'skill',
   'cdp',
   'memory',
@@ -226,9 +225,9 @@ export const DOM_CONTENT_COMMANDS = new Set([
 /** Wrap output from untrusted-content commands with trust boundary markers */
 export function wrapUntrustedContent(result: string, url: string): string {
   // Sanitize URL: remove newlines to prevent marker injection via history.pushState
-  const safeUrl = url.replace(/[\n\r]/g, '').slice(0, 200);
-  // Escape marker strings in content to prevent boundary escape attacks
-  const safeResult = result.replace(/--- (BEGIN|END) UNTRUSTED EXTERNAL CONTENT/g, '--- $1 UNTRUSTED EXTERNAL C\u200BONTENT');
+  const safeUrl = url.replace(/[\n\r\u2028\u2029]/g, '').slice(0, 200);
+  // Escape marker strings in content, in any case and spacing, to prevent boundary escape attacks
+  const safeResult = result.replace(/((?:BEGIN|END)\s+UNTRUSTED\s+EXTERNAL\s+C)(ONTENT)/gi, '$1\u200B$2');
   return `--- BEGIN UNTRUSTED EXTERNAL CONTENT (source: ${safeUrl}) ---\n${safeResult}\n--- END UNTRUSTED EXTERNAL CONTENT ---`;
 }
 
@@ -329,10 +328,8 @@ export const COMMAND_DESCRIPTIONS: Record<string, { category: string; descriptio
   'prettyscreenshot': { category: 'Visual', description: 'Clean screenshot with optional cleanup, scroll positioning, and element hiding', usage: 'prettyscreenshot [--scroll-to sel|text] [--cleanup] [--hide sel...] [--width px] [path]' },
   // UX Audit
   'ux-audit': { category: 'Inspection', description: 'Extract page structure for UX behavioral analysis — site ID, nav, headings, text blocks, interactive elements. Returns JSON for agent interpretation.', usage: 'ux-audit' },
-  // Domain skills (per-site notes the agent writes for itself)
-  'domain-skill': { category: 'Meta', description: 'Per-site notes the agent writes for itself. Host is derived from the active tab. Lifecycle: `save` adds a quarantined note → after N=3 successful uses without the prompt-injection classifier flagging it, the note auto-promotes to "active" → `promote-to-global` lifts it to the global tier (machine-wide, all projects). The classifier flag is set automatically by the L4 prompt-injection scan; agents do not set it manually. Use `list` / `show` to inspect, `edit` to revise, `rollback` to demote, `rm` to tombstone.', usage: 'domain-skill save|list|show|edit|promote-to-global|rollback|rm <host?>' },
   // Browser-skills (hand-written or generated Playwright scripts the runtime spawns)
-  'skill':        { category: 'Meta', description: 'Run a browser-skill: deterministic Playwright script that drives the daemon over loopback HTTP. 3-tier lookup (project > global > bundled). Spawned scripts get a per-spawn scoped token (read+write only) — never the daemon root token.', usage: 'skill list|show|run|test|rm <name?> [--arg k=v]... [--timeout=Ns]' },
+  'skill':        { category: 'Meta', description: 'Run a browser-skill: deterministic Playwright script that drives the daemon over loopback HTTP. 3-tier lookup (project > global > bundled). A skill that came with the project runs only after the user allowed its exact files (`skill allow <name>` shows them and the command). Spawned scripts get a per-spawn scoped token (read+write only) — never the daemon root token.', usage: 'skill list|show|run|test|allow|rm <name?> [--arg k=v]... [--timeout=Ns]' },
   // CDP escape hatch (deny-default; see browse/src/cdp-allowlist.ts)
   'cdp':          { category: 'Inspection', description: 'Raw Chrome DevTools Protocol method dispatch. Deny-default: only methods enumerated in `browse/src/cdp-allowlist.ts` (CDP_ALLOWLIST const) are reachable; any other method 403s. Each allowlist entry declares scope (tab vs browser) and output (trusted vs untrusted) — untrusted methods (data-exfil-shaped, e.g. Network.getResponseBody) get UNTRUSTED-envelope wrapped output. To discover allowed methods: read `browse/src/cdp-allowlist.ts`. Example: `$B cdp Page.getLayoutMetrics`.', usage: 'cdp <Domain.method> [json-params]' },
   // Sandboxed local headless Playwright script over single-tab scoped CDP
@@ -420,6 +417,10 @@ export function buildUnknownCommandError(
   aliasMap: Record<string, string> = COMMAND_ALIASES,
   newInVersion: Record<string, string> = NEW_IN_VERSION,
 ): string {
+  if (command === 'domain-skill') {
+    return "'domain-skill' was removed: gstack never read the saved notes back. Save what you learn about a site with gstack-learnings-log.";
+  }
+
   let msg = `Unknown command: '${command}'.`;
 
   // Suggestion via Levenshtein, gated on input length to avoid noisy short-input matches.

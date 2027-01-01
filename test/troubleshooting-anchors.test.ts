@@ -26,7 +26,7 @@ const EXPLICIT_ANCHORS: Record<TroubleshootingDocPath, Set<string>> = {
 };
 
 const EMITTER_ANCHOR_RE =
-  /(?:https:\/\/github\.com\/garrytan\/gstack\/blob\/main\/)?((?:crew\/)?docs\/(?:troubleshooting|autoplan-guard-troubleshooting)\.md)#([a-z0-9-]+)/g;
+  /(?:https:\/\/github\.com\/garrytan\/gstack\/blob\/main\/)?((?:crew\/)?docs\/troubleshooting\.md)#([a-z0-9-]+)/g;
 
 const BASE_EMITTER_ROOTS = [
   'setup',
@@ -150,17 +150,13 @@ describe('troubleshooting anchors (docs/troubleshooting.md and crew/docs/trouble
   test('result lines end with the code in parentheses and carry a fix clause', () => {
     expect(resultLine('gstack-artifact validate', 'ARTIFACT_STALE', 'findings.jsonl'))
       .toMatch(/^gstack-artifact validate: .+ \(findings\.jsonl\); fix: .+ \(ARTIFACT_STALE\)$/);
-    expect(resultLine('review-log', 'REVIEW_STATUS_MISMATCH')).toMatch(/; fix: .+ \(REVIEW_STATUS_MISMATCH\)$/);
+    expect(resultLine('ship', 'SHIP_BASE_RED_FIXER')).toMatch(/; fix: .+ \(SHIP_BASE_RED_FIXER\)$/);
   });
 
   test('every emitted troubleshooting anchor across the entire codebase resolves to a real anchor in its target file', () => {
     const targetAnchors = new Map<string, Set<string>>([
       ['docs/troubleshooting.md', anchorsOf(DOC_TEXT['docs/troubleshooting.md'])],
       ['crew/docs/troubleshooting.md', anchorsOf(DOC_TEXT['crew/docs/troubleshooting.md'])],
-      [
-        'docs/autoplan-guard-troubleshooting.md',
-        anchorsOf(fs.readFileSync(path.join(ROOT, 'docs/autoplan-guard-troubleshooting.md'), 'utf8')),
-      ],
     ]);
     const files = [...new Set([...walkFiles(ROOT, BASE_EMITTER_ROOTS), ...skillEmitterFiles(ROOT)])];
     const missing: string[] = [];

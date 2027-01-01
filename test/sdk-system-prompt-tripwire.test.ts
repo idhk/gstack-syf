@@ -101,8 +101,8 @@ describe('Agent SDK system prompt tripwire', () => {
     const problems = files.flatMap(file => scanSource(file, fs.readFileSync(path.join(ROOT, file), 'utf8')));
     expect(problems).toEqual([]);
     const callers = files.filter(file => /(?<![\w.])runAgentSdkTest\(/.test(fs.readFileSync(path.join(ROOT, file), 'utf8')));
-    expect(callers).toContain('test/helpers/ship-hook-actor.ts');
-    expect(callers.length).toBeGreaterThan(10);
+    expect(callers).toContain('test/helpers/overlay-case.ts');
+    expect(callers.length).toBeGreaterThan(5);
   });
 
   test('the scanner refuses a missing, empty, bare or unnamed prompt and accepts the preset, a named reason or a forward', () => {

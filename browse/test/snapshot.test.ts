@@ -451,8 +451,8 @@ describe('Snapshot diff', () => {
     bm.switchTab(tab1);
   });
 
-  test('rendered two-pass QA fallback flow preserves same-run navigation errors, isolates tabs, and gets clean rerun', async () => {
-    const browserSetup = fs.readFileSync(path.resolve(import.meta.dir, '../../qa/sections/browser-setup.md'), 'utf8');
+  test('rendered two-pass fallback flow preserves same-run navigation errors, isolates tabs, and gets clean rerun', async () => {
+    const browserSetup = fs.readFileSync(path.resolve(import.meta.dir, '../../browse/SKILL.md'), 'utf8');
     expect(browserSetup).toContain('$B console --clear');
     expect(browserSetup).toContain('$B snapshot -i -D');
     expect(browserSetup).toContain('$B console --errors');
@@ -635,6 +635,17 @@ describe('Cursor-interactive', () => {
     }
   });
 
+  test('snapshot -i lists a clickable form whose inputs are named like DOM properties', async () => {
+    await bm.getPage().setContent(
+      '<form onclick="1"><input name="children"><input name="tagName"><input name="innerText"><span onclick="1">2 adults</span></form>',
+    );
+    const result = await handleMetaCommand('snapshot', ['-i'], bm, shutdown);
+    expect(result).toMatch(/@c1 \[onclick\] "2 adults"/);
+    const ref = result.match(/(@c2) \[onclick\] "2 adults"/)![1]!;
+    expect(await handleReadCommand('attrs', [ref], bm)).toContain('onclick');
+    expect(await handleReadCommand('text', [ref], bm)).toBe('2 adults');
+  });
+
   test('snapshot -C on page with no cursor elements', async () => {
     await handleWriteCommand('goto', [baseUrl + '/empty.html'], bm);
     const result = await handleMetaCommand('snapshot', ['-C'], bm, shutdown);
@@ -664,6 +675,34 @@ describe('Cursor-interactive', () => {
 });
 
 // ─── Dropdown/Popover Detection ─────────────────────────────────
+
+describe('Cursor scan on large pages', () => {
+  test('refs point at the right siblings and ancestor styles are not read again for every element', async () => {
+    const page = bm.getPage();
+    await page.setContent(`<main>${'<div>'.repeat(20)}${Array.from({ length: 200 }, (_, i) =>
+      `<p style="cursor:pointer">Item ${i}</p>`).join('')}${'</div>'.repeat(20)}</main>
+      <section role="menu"><i role="menuitem">Choice</i><i role="note">Note</i></section>`);
+    await page.evaluate(() => {
+      const original = window.getComputedStyle;
+      (window as any).__styleReads = 0;
+      window.getComputedStyle = function (...args) {
+        (window as any).__styleReads++;
+        return original.apply(window, args);
+      };
+    });
+    const result = await handleMetaCommand('snapshot', ['-C'], bm, shutdown);
+    const refOf = (text: string) => result.split('\n').find(l => l.startsWith('@c') && l.endsWith(`"${text}"`))!.split(' ')[0];
+    for (const text of ['Item 0', 'Item 137', 'Item 199', 'Choice']) {
+      const target = await bm.resolveRef(refOf(text));
+      if (!('locator' in target)) throw new Error(`${text} has no locator`);
+      expect(await target.locator.innerText()).toBe(text);
+    }
+    expect(result).toContain('[popover-child, role=menuitem] "Choice"');
+    expect(result.split('\n').some(l => l.startsWith('@c') && l.includes('"Note"'))).toBe(false);
+    // About 230 elements: two reads each at most, where walking every ancestor took over 4,000
+    expect(await page.evaluate(() => (window as any).__styleReads)).toBeLessThan(700);
+  });
+});
 
 describe('Dropdown/popover detection', () => {
   test('snapshot -i auto-enables cursor scan and finds dropdown items', async () => {

@@ -20,7 +20,7 @@ different things even when they mention the same skill.
 | Stochastic consistency and verbose/carved comparison | Independent captures, with separate stability and A/B oracles | One successful sample reused as three trials, or one prompt version standing in for the other |
 | Decisions, findings and report completion | Per-skill native workflow fixtures | The first question alone, screen text without native evidence, or a generic question count |
 | Offline deployment and canary report construction | The explicitly simulated workflow fixtures | A real GitHub merge, deployment, rollback or production health check |
-| Multi-phase ordering and hand-offs | The production phase-publication hook, pinned by the free `test/autoplan-publication-guard.test.ts`; no paid chain eval since the 2026-09 audit (TODOS: "No paid eval runs the full /autoplan chain") | A live model completing CEO → Design → DX → Eng |
+| Multi-phase ordering and hand-offs (`/autoplan --full`) | The runner's own state machine, pinned by the free `test/autoplan-*.test.ts` files | A live model completing CEO → Design → DX → Eng |
 | External reviewers, other model providers, browser engines and platform behavior | Their respective live integration fixtures | Prompt parity or a mock transport |
 
 Overlay efficacy experiments retain their full fixture/model/arm/trial matrix.
@@ -35,16 +35,13 @@ never a new per-incident file; `test/test-of-test-ratchet.test.ts` enforces this
 
 | Detector | Owner test |
 | --- | --- |
-| `hasStaleFillRaceFinding` | `test/ceo-section-loading-fixture.test.ts` |
 | `generateModelOverlay` / `resolveModel` (overlay phrases) | `test/model-overlays.test.ts` |
-| `coverageAuditVerdict` / `coverageAuditReadEvidence` | `test/coverage-audit-evidence.test.ts` |
 | Autoplan phase completion (`autoplanPhaseCompletions`) | `test/autoplan-phase-observer.test.ts` |
 | `findNativeAutoDecision` and auto-decision state | `test/native-auto-decide.test.ts` |
 | `claudeOutsideExecutions` | `test/outside-voice-evidence.test.ts` |
 | `engStep0Boundary` / `engSetupAUQ` / `engFirstReviewAUQ` | `test/eng-first-review.test.ts` |
 | `hasNativePlanTerminal` (completion and hand-off) | `test/plan-count-completion.test.ts` |
 | `createPlanCountPermissionGuard` | `test/plan-count-file-permission.test.ts` |
-| CEO mode option parsing (`ceo-mode-option`) | `test/ceo-mode-option.test.ts` |
 | Plan scope selection (`plan-scope-selection`) | `test/plan-scope-selection.test.ts` |
 | `planCountPrerequisitePick` | `test/plan-count-prerequisite.test.ts` |
 
@@ -57,15 +54,10 @@ depends on measured duration or an explicit `QUICK_CORE` entry, not this table.
 
 | Contract | Deterministic owner | Necessary live boundary | Host and lane |
 | --- | --- | --- | --- |
-| CLI/API/webhook QA without browser setup | `qa-functional-fixture`, `qa-functional-evidence`, `qa-lazy-sections` | `skill-e2e-qa-functional`: CLI and webhook report sessions | Linux/macOS free; selected PR gate; Windows only where curated |
-| Report-only preserves local and remote authority | `qa-only-capability`, `qa-functional-observer`, `qa-functional-observer-atomic`, `qa-caller-authority` | Independent report-only sessions with synthetic owned endpoints/auth | Linux kernel observation; free callback controls plus selected PR gate |
-| Repair reproduces the defect, adds a failing regression and rechecks adjacent behavior | `qa-fix-loop-fixture`, `qa-functional-evidence` | `skill-e2e-qa-functional-fix`: CLI and webhook repair sessions | Free controls plus selected PR gate |
-| Review and Ship actually explore | `qa-exploratory-callers`, `qa-caller-report-observer`, `qa-caller-review-plan`, `qa-checkpoint-evidence` | `skill-e2e-qa-callers`: actual Review/Ship callers | Free captures plus selected PR gate |
-| Smoke expiry preserves required plan checks | `qa-deadline`, `qa-deadline-selection`, `qa-browser-deadline-evidence` | `ship-exploratory-plan-checks` | Free deadline/dispatch controls plus selected PR gate |
-| Late changes invalidate affected results | `qa-deadline-publication-observer`, `shared-libs-revalidation-prompt` | `ship-exploratory-late-input` and the existing late-input documentation handoff | Free stale-input controls plus selected PR gate |
-| Documentation completes before publication and respects protected files | `docsync-authority`, `docsync-atomic-writes`, `docsync-report-interface`, `docsync-lifecycle-interface` | `skill-e2e-ship-docsync`, `skill-e2e-docsync-spawned` | Free state/permission controls; registered gate/periodic scenarios retain their tiers |
+| Smoke expiry preserves required plan checks | `qa-deadline` | none | Free deadline/dispatch controls |
+| Late changes invalidate affected results | `qa-deadline-publication-observer` | The late-input documentation handoff | Free stale-input controls plus selected PR gate |
 | Cancellation drains owned work before another attempt | `shared-libs-cancellation`, `session-runner-stream-lifecycle`, `agent-sdk-runner`, `paid-shard-settlement` | Existing actual shared-library/SDK caller scenarios | Free real-callback/process controls; registered live gate/periodic trials remain independent |
-| Missing tools or incomplete results never become verified coverage | `qa-probe-gates`, `qa-supervision-selection`, `test-free-shards`, `test-free-shards-capture`, `paid-shards` | `ship-exploratory-unavailable` and existing reporting-boundary sessions | Free negative controls plus selected PR gate; unsupported hosts remain unexecuted |
+| Missing tools or incomplete results never become verified coverage | `qa-probe-gates`, `qa-supervision-selection`, `test-free-shards`, `test-free-shards-capture`, `paid-shards` | Existing reporting-boundary sessions | Free negative controls plus selected PR gate; unsupported hosts remain unexecuted |
 
 Names without a suffix refer to `test/<name>.test.ts`. Keep missing, stale,
 duplicate, selected-but-unstarted, malformed/truncated and observer-overflow
@@ -206,7 +198,6 @@ Measured component comparisons:
 | Workload | Before | After | Coverage retained |
 | --- | ---: | ---: | --- |
 | Nine synthetic-terminal files, serial aggregate | 165.87s | 72.98s | 81 tests, 1,593 assertions, 42 PTY scenarios |
-| Publication guard and watchdog files, serial aggregate | 56.57s | 9.63s | 245 original tests; three additional clock controls |
 | Two live periodic AUQ files, same machine and runtime | 325.09s | 136.40s | Two tests, five independent captures, all original grading rules |
 
 Exact selectors for the synthetic-terminal comparison:
@@ -225,10 +216,7 @@ test/eng-test-plan-edit-approval.test.ts
 
 The quoted-frame selector was folded into `test/plan-count-file-permission.test.ts` in the 2026-09 audit.
 
-The publication/watchdog pair was `test/autoplan-publication-guard.test.ts` and
-a watchdog test since deleted with the skill it covered. The live pair is
-`test/skill-e2e-auq-consistency.test.ts` and
-`test/skill-e2e-auq-verbose-vs-carved-ab.test.ts`, using the default three
+The live pair was `skill-e2e-auq-consistency` and `skill-e2e-auq-verbose-vs-carved-ab` (both deleted since), using the default three
 consistency samples plus the two A/B captures.
 
 These are separate comparisons; do not add their percentages or call them a
@@ -286,30 +274,28 @@ or out-of-tier placeholders. A retained passing judge is reusable only when its
 complete request, rubric, parameters and relevant dependencies match; native
 behavioral acceptance follows its separate freshness contract.
 
-## Paid cases of the retired standalone /plan-eng-review (GST-1698)
+## Paid cases of /plan-eng-review
 
-The skill's methodology still ships: `plan-eng-review/` is /autoplan's Phase 3
-methodology source, bound into each run by the methodology snapshot. Cases that
-check that methodology or Phase 3's required outputs stay. Cases that checked
-the standalone interactive entry, which no longer ships, are retired. None was
-quarantined: `CASE_QUARANTINE` holds flaky cases that keep running, and these
-cases are not flaky, their entry point is gone.
+`/plan-eng-review` is one page that finds what a plan forgot and fixes the plan. Two paid cases cover it:
+`plan-eng-review` runs it over a plan, and `journey-plan-eng` checks that an architecture-review request
+reaches it. The cases for what it no longer does were deleted with the old workflow: the coverage diagram
+(`plan-eng-coverage-audit`), the QA test-plan file (`plan-eng-review-artifact`), the report in the plan
+(`plan-review-report`, still covered by the design and DX review cases), one question per finding
+(`plan-eng-multi-finding-batching`), shared-code advice (`shared-libs-plan-callers`) and the data-model
+tradeoff bullet (`planning-wave-schema`).
 
-| Case | Fate | Why, and what still proves the contract |
-| --- | --- | --- |
-| `plan-eng-review` (SDK) | kept | Runs the methodology source over a plan, the bytes Phase 3 loads. |
-| `plan-eng-coverage-audit` (gate) | kept | Phase 3 must produce the codepath-to-test diagram; the case reads the same methodology and sections. |
-| `plan-eng-review-artifact` (PTY checkpoint) | kept | Phase 3 must leave a test plan on disk; the case's Test review writes it from the same section. |
-| `journey-plan-eng` | kept, retargeted back | #4108 routed architecture-review requests to /autoplan; GST-2726 routes them to /plan-eng-review again. |
-| `plan-eng-multi-finding-batching` | retired, excluded | Checks one interactive question per finding; Phase 3 auto-decides findings. `PERIODIC_CI_EXCLUDE` stops its weekly run; with the standalone skill back, whether it runs weekly again is a TODOS.md item for GST-1966. |
-| `plan-eng-review-plan-mode` | retired, deleted | Standalone plan-mode handshake; the ceo, design and devex plan-mode cases and `plan-mode-no-op` keep the shared contract. |
-| `plan-eng-finding-floor` | retired, deleted | Interactive first-finding question; the ceo, design and devex floors keep the shared floor. |
-| `plan-eng-review-artifact-full` | retired, deleted | Fresh standalone marathon run; the checkpoint case keeps the artifact requirement. |
-| `plan-eng-review-format-coverage`, `plan-eng-review-format-kind` | retired, deleted | Format of standalone questions; the ceo format cases keep the shared question format. |
-| `carve-section-loading-plan-eng-review` | retired, deleted | Model-driven section loading on standalone entry; Phase 3 gets the methodology through the snapshot instead. |
-| `auq-matrix-plan-eng-review`, the eng rows of `plan-mode-no-op` | retired rows | Standalone entry; the other skills' rows keep both files' contracts. |
+## Paid cases of /plan-ceo-review
 
-The standalone `/plan-eng-review` came back on 2026-11-15 (GST-2726) because people rely on it. The kept cases cover it again. The retired and deleted cases above were not restored with it; whether any return is the measurement plan's call (GST-1966).
+`/plan-ceo-review` is one page that asks whether a plan is the right thing to build and changes the plan to
+match. Three paid cases run it: `plan-ceo-review` and `plan-ceo-review-expansion-energy` run the page over a
+plan, and `plan-ceo-review-prosons-cadence` checks how it asks. The cases for what it no longer does were deleted with the old workflow: the four modes
+(`plan-ceo-mode-routing`, `plan-ceo-review-selective`, `plan-ceo-review-format-mode`, `auto-decide-preserved`),
+the approaches menu (`plan-ceo-review-format-approach`), the eleven sections (`plan-ceo-section-loading`), one
+question per finding or idea (`plan-ceo-finding-floor`, `plan-ceo-split-overflow`), its plan-mode handshake
+(`plan-ceo-review-plan-mode`; `plan-mode-no-op` keeps the shared one) and two comparisons of its long and carved text
+(`auq-consistency`, `auq-verbose-vs-carved-ab`). The question format gate `auq-format-gate` now runs on
+`/plan-design-review`. `outside-plan-disabled-no-fallback` went too: no page runs the shared outside plan
+review any more, so there is nothing to switch off.
 
 ## Remaining work, not claimed savings
 

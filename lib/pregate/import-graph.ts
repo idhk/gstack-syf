@@ -10,9 +10,10 @@
  *      import) and literal directories (`test/fixtures/x` → `x/**`), and in
  *      Python, dotted `mock.patch` targets (`'pkg.mod.Class.method'`);
  *   3. the `bin/<name>` → `test/<name>*.test.*` convention (with and without
- *      the `gstack-` prefix), and RSpec's `[<root>/]spec/<path>_spec.rb` →
- *      `[<root>/]app/<path>.rb` or `[<root>/]<path>.rb` (Rails autoloads constants,
- *      so no require names the file);
+ *      the `gstack-` prefix), and in Ruby, RSpec's
+ *      `[<root>/]spec/<path>_spec.rb` and Minitest's `[<root>/]test/<path>_test.rb` →
+ *      `[<root>/]app/<path>.rb`, `[<root>/]lib/<path>.rb` or `[<root>/]<path>.rb`
+ *      (Rails autoloads constants, so no require names the file);
  *   4. explicit `.gstack/pregate.json` `dependencies` declarations;
  *   5. in a Django project, the files Django loads by name (lib/pregate/django.ts);
  *   6. in a Cargo crate, every `.rs` file and the Cargo.toml select the crate's
@@ -36,8 +37,8 @@ import { matchesAny } from '../ship-policy';
 import { djangoEdges } from './django';
 import { rustEdges } from './rust';
 
-export const SOURCE_EXT = /\.(?:[cm]?[jt]sx?|py|rb|sh|bash|go|rs|dart)$/;
-export const TEST_FILE_RE = /(?:^|\/)(?:test|tests|spec|__tests__)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)[^/]*\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]*\.py$|_test\.(?:py|go|rb)$|_spec\.rb$|(?:^|\/)[^/]*\.bats$|(?:^|\/)test\/(?:.*\/)?[^/]*_test\.dart$/;
+export const SOURCE_EXT = /\.(?:[cm]?[jt]sx?|gjs|gts|py|rb|sh|bash|go|rs|dart)$/;
+export const TEST_FILE_RE = /(?:^|\/)(?:test|tests|spec|__tests__)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)[^/]*\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]*\.py$|_test\.(?:py|go|rb)$|_spec\.rb$|(?:^|\/)[^/]*\.(?:bats|test\.sh)$|(?:^|\/)test\/(?:.*\/)?[^/]*_test\.dart$|(?:^|\/)(?:test|tests)\/.*[^/]-test\.(?:[cm]?[jt]sx?|gjs|gts)$/;
 
 export interface Edge { from: string; via: 'import' | 'literal' | 'convention' | 'declared' | 'generated' | 'framework' }
 export interface Graph {
@@ -54,19 +55,20 @@ export interface Graph {
 }
 
 const scanner = new Bun.Transpiler({ loader: 'tsx' });
+const tsScanner = new Bun.Transpiler({ loader: 'ts' });
 // `( ) [ ] +` appear in framework route paths: Next.js route groups `(app)`,
 // dynamic segments `[id]` / `[[...slug]]`, SvelteKit `+page.svelte`. A literal
 // that matches more text only gains an edge when it resolves to a repo file.
 // A relative literal (`'../ship/sections/pr-body.md.tmpl'` read through
 // `new URL(…, import.meta.url)` or `readFileSync`) resolves from the file that
 // names it, like a relative import; without it a test reading a template by
-// relative path had no edge to the template (GSTA-121's test/ship-publication-gates.test.ts).
+// relative path had no edge to the template.
 const QUOTED = /['"`]((?:\.\.?\/)*[A-Za-z0-9_@][A-Za-z0-9_./@()[\]+-]*)['"`]/g;
 // A dot-led literal (`'.gitleaks.toml'`, `'../.github/x.yml'`) runs as its own pass and leaves its
 // closing quote unconsumed, so a closing quote followed by `.method(` never eats the next literal's quote.
 const DOTFILE = /['"`]((?:\.\.?\/)*\.[A-Za-z0-9_@][A-Za-z0-9_./@()[\]+-]*)(?=['"`])/g;
 const JOIN = /\bjoin\(([^()]*)\)/g;
-const RESOLVE_EXT = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '/index.ts', '/index.tsx', '/index.js', '/index.jsx', '/index.mjs'];
+const RESOLVE_EXT = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.gts', '.gjs', '/index.ts', '/index.tsx', '/index.js', '/index.jsx', '/index.mjs', '/index.gts', '/index.gjs'];
 // A statement starts a line or follows `;` or a compound statement's `:`. The module spec is
 // non-empty and starts with a dot or a word character, so no two repetitions can share a dot or a space.
 const PY_IMPORT = /(?:^|[;:])[ \t\f]*(?:from[ \t]+(\.+(?:\w[\w.]*)?|\w[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n;]+)|import[ \t]+([^\n;]+))/gm;
@@ -405,44 +407,171 @@ export function pythonCode(source: string): string {
   return parts.join('');
 }
 
-/** Dotted modules a Python source imports; `from a import b` also yields `a.b`, which may be a submodule. */
-function pythonImports(rel: string, source: string): string[] {
+/**
+ * Dotted modules a Python source imports; `from a import b` also yields `a.b`,
+ * which may be a submodule. A `relative` one is spelled from the repo root.
+ */
+function pythonImports(rel: string, source: string): Array<{ module: string; relative: boolean }> {
   const code = pythonCode(source).replace(/\\\r?\n/g, ' ');
-  const out: string[] = [];
+  const out: Array<{ module: string; relative: boolean }> = [];
   for (const m of code.matchAll(PY_IMPORT)) {
-    if (m[3]) { out.push(...pyNames(m[3])); continue; }
+    if (m[3]) { for (const module of pyNames(m[3])) out.push({ module, relative: false }); continue; }
     const base = pyFromBase(rel, m[1]!);
     if (base === null) continue;
-    if (base) out.push(base);
-    for (const name of pyNames(m[2]!)) out.push(base ? `${base}.${name}` : name);
+    const relative = m[1]!.startsWith('.');
+    if (base) out.push({ module: base, relative });
+    for (const name of pyNames(m[2]!)) out.push({ module: base ? `${base}.${name}` : name, relative });
   }
   return out;
 }
 
+const srcRoots = new WeakMap<Set<string>, Map<string, string[]>>();
 /**
- * A dotted module → its repo files (`a/b/__init__.py`, which Python prefers,
- * and `a/b.py`; both when both exist) plus the package `__init__.py` files
- * Python executes on the way; [] for a module outside the repo (stdlib,
- * site-packages), including one deeper than any repo path.
+ * Top-level Python name → the `src` directories that hold it, at any depth
+ * (`src/`, `backend/src/`): the src layout puts such a directory, not the
+ * repository root, on the import path. Deepest first.
  */
-function pythonModuleFiles(files: Set<string>, dotted: string): string[] {
-  const parts = dotted.split('.');
+function pythonSrcRoots(files: Set<string>): Map<string, string[]> {
+  let roots = srcRoots.get(files);
+  if (roots) return roots;
+  const sets = new Map<string, Set<string>>();
+  for (const f of files) {
+    if (!f.endsWith('.py')) continue;
+    const parts = f.split('/');
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (parts[i] !== 'src') continue;
+      const top = parts[i + 1]!.replace(/\.py$/, '');
+      sets.set(top, (sets.get(top) ?? new Set()).add(parts.slice(0, i + 1).join('/')));
+    }
+  }
+  roots = new Map([...sets].map(([top, dirs]) => [top, [...dirs].sort((a, b) => b.length - a.length)]));
+  srcRoots.set(files, roots);
+  return roots;
+}
+
+/**
+ * A dotted module → its files under one import root (`a/b/__init__.py`, which
+ * Python prefers, and `a/b.py`; both when both exist) plus the package
+ * `__init__.py` files Python executes on the way.
+ */
+function pythonFilesUnder(files: Set<string>, root: string, parts: string[]): string[] {
   if (parts.length > maxPathDepth(files) || parts.some(p => !p)) return [];
-  const p = parts.join('/');
+  const prefix = root ? `${root}/` : '';
+  const p = prefix + parts.join('/');
   const found = [`${p}/__init__.py`, `${p}.py`].filter(f => files.has(f));
   if (!found.length) return [];
-  const inits = parts.slice(0, -1).map((_, i) => `${parts.slice(0, i + 1).join('/')}/__init__.py`).filter(f => files.has(f));
+  const inits = parts.slice(0, -1).map((_, i) => `${prefix}${parts.slice(0, i + 1).join('/')}/__init__.py`).filter(f => files.has(f));
   return [...found, ...inits];
 }
 
-/** `'pkg.mod.Class.attr'` (a `mock.patch` target) → the longest dotted prefix that is a repo module. */
-function pythonPatchTarget(files: Set<string>, ref: string): string[] {
+/**
+ * The repo files a dotted module names in `rel`; [] for a module outside the
+ * repo (stdlib, site-packages), including one deeper than any repo path. It is
+ * looked up from the repository root and in the nearest `src/` beside `rel` or
+ * above it; found in neither, in every other `src/`, since a test may live
+ * outside the package it covers.
+ */
+function pythonModuleFiles(files: Set<string>, rel: string, dotted: string): string[] {
+  const parts = dotted.split('.');
+  const atRoot = pythonFilesUnder(files, '', parts);
+  const inSrc = (pythonSrcRoots(files).get(parts[0]!) ?? []).map(root => ({ root, found: pythonFilesUnder(files, root, parts) })).filter(h => h.found.length);
+  const near = inSrc.find(h => rel.startsWith(h.root.slice(0, -'src'.length)));
+  if (near) return [...new Set([...atRoot, ...near.found])];
+  return atRoot.length ? atRoot : inSrc.flatMap(h => h.found);
+}
+
+/** `'pkg.mod.Class.attr'` (a `mock.patch` target) in `rel` → the longest dotted prefix that is a repo module. */
+function pythonPatchTarget(files: Set<string>, rel: string, ref: string): string[] {
   const parts = ref.split('.').slice(0, maxPathDepth(files));
   for (let n = parts.length; n >= 1; n--) {
-    const hit = pythonModuleFiles(files, parts.slice(0, n).join('.'));
+    const hit = pythonModuleFiles(files, rel, parts.slice(0, n).join('.'));
     if (hit.length) return hit;
   }
   return [];
+}
+
+const GLIMMER_EXPR_PREV = /^(?:=|\(|\[|,|:|\?|=>|&&|\|\||\?\?|\$\{|return|default|yield|await|void|typeof)$/;
+const GLIMMER_REGEX_PUNCT = '(,=:[!&|?{};+-*%<>~^';
+const GLIMMER_REGEX_WORDS = new Set(['return', 'typeof', 'case', 'do', 'else', 'in', 'of', 'new', 'delete', 'void', 'throw', 'yield', 'await', 'default']);
+const GLIMMER_FALLBACK_IMPORT = /(?:^|[;\n])\s*(?:import|export)\s+(?:type\s+)?(?:(?:\*\s+as\s+[\w$]+|[\w$]+(?:\s*,\s*(?:\{[^};'"]*\}|\*\s+as\s+[\w$]+))?|\{[^};'"]*\})\s+from\s+)?['"]([^'"\n]+)['"]/g;
+
+/** Advance past the matching `</template>` of a Glimmer block, skipping Handlebars/HTML comments and counting nested HTML `<template ...>` tags. */
+function skipGlimmerBlock(source: string, start: number): number {
+  let j = start, depth = 1;
+  while (j < source.length && depth > 0) {
+    const c = source[j]!;
+    if (c === '{' && source.startsWith('{{!--', j)) { const e = source.indexOf('--}}', j + 5); j = e < 0 ? source.length : e + 4; continue; }
+    if (c === '{' && source.startsWith('{{!', j)) { const e = source.indexOf('}}', j + 3); j = e < 0 ? source.length : e + 2; continue; }
+    if (c === '<' && source.startsWith('<!--', j)) { const e = source.indexOf('-->', j + 4); j = e < 0 ? source.length : e + 3; continue; }
+    if (c === '<' && source.startsWith('</template>', j)) { depth--; j += 11; continue; }
+    if (c === '<' && source.startsWith('<template', j) && /^[\s>]/.test(source[j + 9] ?? '')) { depth++; j += 9; continue; }
+    j++;
+  }
+  return j;
+}
+
+/** Replace Glimmer `<template>...</template>` blocks outside strings/comments/regexes so Bun's TS scanner can parse `.gjs`/`.gts` imports in linear time. */
+function stripGlimmerTemplates(source: string): string {
+  const parts: string[] = [];
+  let lastTok = '', wordOverflow = false, sep = false, regexOk = true;
+  const tplBraces: number[] = [];
+  const scanTemplate = (start: number): number => {
+    let j = start;
+    while (j < source.length) {
+      if (source[j] === '\\') { j += 2; continue; }
+      if (source[j] === '`') { parts.push(source.slice(start, j + 1)); lastTok = '`'; wordOverflow = false; sep = false; regexOk = false; return j + 1; }
+      if (source[j] === '$' && source[j + 1] === '{') { parts.push(source.slice(start, j + 2)); tplBraces.push(0); lastTok = '${'; wordOverflow = false; sep = true; regexOk = true; return j + 2; }
+      j++;
+    }
+    parts.push(source.slice(start));
+    return source.length;
+  };
+  for (let i = 0; i < source.length;) {
+    const c = source[i]!;
+    if (c === '/' && source[i + 1] === '/') { const e = source.indexOf('\n', i); const stop = e < 0 ? source.length : e; parts.push(source.slice(i, stop)); sep = true; i = stop; continue; }
+    if (c === '/' && source[i + 1] === '*') { const e = source.indexOf('*/', i + 2); const stop = e < 0 ? source.length : e + 2; parts.push(source.slice(i, stop)); sep = true; i = stop; continue; }
+    if (c === '/' && regexOk) {
+      let j = i + 1, inClass = false;
+      while (j < source.length && source[j] !== '\n') {
+        if (source[j] === '\\') { j += 2; continue; }
+        if (source[j] === '[') inClass = true; else if (source[j] === ']') inClass = false; else if (source[j] === '/' && !inClass) { j++; break; }
+        j++;
+      }
+      parts.push(source.slice(i, j)); lastTok = '/'; wordOverflow = false; sep = false; regexOk = false; i = j; continue;
+    }
+    if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < source.length && source[j] !== c && source[j] !== '\n') j += source[j] === '\\' ? 2 : 1;
+      const stop = Math.min(source.length, j + 1);
+      parts.push(source.slice(i, stop)); lastTok = c; wordOverflow = false; sep = false; regexOk = false; i = stop; continue;
+    }
+    if (c === '`') { parts.push(c); i = scanTemplate(i + 1); continue; }
+    if (c === '{' && tplBraces.length) tplBraces[tplBraces.length - 1]!++;
+    if (c === '}' && tplBraces.length) {
+      if (tplBraces[tplBraces.length - 1] === 0) { tplBraces.pop(); parts.push(c); i = scanTemplate(i + 1); continue; }
+      tplBraces[tplBraces.length - 1]!--;
+    }
+    if (c === '<' && source.startsWith('<template>', i)) {
+      parts.push(!wordOverflow && GLIMMER_EXPR_PREV.test(lastTok) ? ' null ' : ';');
+      lastTok = ';'; wordOverflow = false; sep = true; regexOk = true; i = skipGlimmerBlock(source, i + 10); continue;
+    }
+    parts.push(c);
+    if (/\s/.test(c)) sep = true;
+    else {
+      if (/[A-Za-z0-9_$]/.test(c)) {
+        if (sep || !/[A-Za-z0-9_$]/.test(lastTok[0] ?? '')) { lastTok = c; wordOverflow = false; }
+        else if (!wordOverflow) { if (lastTok.length < 16) lastTok += c; else wordOverflow = true; }
+        regexOk = !wordOverflow && GLIMMER_REGEX_WORDS.has(lastTok);
+      } else {
+        lastTok = !sep && ((lastTok === '=' && c === '>') || (lastTok === '&' && c === '&') || (lastTok === '|' && c === '|') || (lastTok === '?' && c === '?')) ? lastTok + c : c;
+        wordOverflow = false;
+        regexOk = GLIMMER_REGEX_PUNCT.includes(c);
+      }
+      sep = false;
+    }
+    i++;
+  }
+  return parts.join('');
 }
 
 function addEdge(graph: Graph, dependency: string, dependent: string, via: Edge['via']): void {
@@ -466,15 +595,19 @@ export function referencesIn(files: Set<string>, dirs: Set<string>, rel: string,
     for (const target of targets) out.push({ target, via: 'import' });
     if (targets.length === 0 && unresolved && pathLike(config, spec) && !unresolved.includes(spec)) unresolved.push(spec);
   };
-  if (/\.[cm]?[jt]sx?$/.test(rel)) {
+  if (/\.(?:[cm]?[jt]sx?|gjs|gts)$/.test(rel)) {
+    const isGlimmer = /\.g[jt]s$/.test(rel);
+    const scanText = isGlimmer ? stripGlimmerTemplates(source) : source;
     let imports: Array<{ path: string }> = [];
-    try { imports = scanner.scanImports(source); } catch { imports = []; }
+    try { imports = (isGlimmer ? tsScanner : scanner).scanImports(scanText); } catch {
+      imports = isGlimmer ? Array.from(scanText.matchAll(GLIMMER_FALLBACK_IMPORT), m => ({ path: m[1]! })) : [];
+    }
     for (const { path: spec } of imports) importOf(spec);
     // The transpiler erases type-only imports; a types module still binds its importers' contracts.
-    for (const m of source.matchAll(/^\s*(?:import|export)\s+type\b[^;'"]*?\bfrom\s+['"]([^'"]+)['"]/gm)) importOf(m[1]!);
+    for (const m of scanText.matchAll(/^\s*(?:import|export)\s+type\b[^;'"]*?\bfrom\s+['"]([^'"]+)['"]/gm)) importOf(m[1]!);
   }
   const python = rel.endsWith('.py');
-  if (python) for (const mod of pythonImports(rel, source)) for (const t of pythonModuleFiles(files, mod)) out.push({ target: t, via: 'import' });
+  if (python) for (const { module, relative } of pythonImports(rel, source)) for (const t of relative ? pythonFilesUnder(files, '', module.split('.')) : pythonModuleFiles(files, rel, module)) out.push({ target: t, via: 'import' });
   // Literals carry dependencies only from the test tree and from bin/ and shell
   // sources (a test spawns a bin; a bash bin calls a sibling). Prose and
   // manifests name everything and would make every file a hub.
@@ -483,7 +616,7 @@ export function referencesIn(files: Set<string>, dirs: Set<string>, rel: string,
   for (const m of source.matchAll(QUOTED)) {
     const targets = resolveRefs(files, dirs, rel, m[1]!, true, config);
     for (const target of targets) out.push({ target, via: 'literal' });
-    if (python && PY_DOTTED.test(m[1]!)) for (const f of pythonPatchTarget(files, m[1]!)) out.push({ target: f, via: 'literal' });
+    if (python && PY_DOTTED.test(m[1]!)) for (const f of pythonPatchTarget(files, rel, m[1]!)) out.push({ target: f, via: 'literal' });
   }
   for (const m of source.matchAll(JOIN)) {
     const segments = [...m[1]!.matchAll(/['"`]([^'"`]+)['"`]/g)].map(s => s[1]!);
@@ -515,10 +648,10 @@ function conventionBins(test: string, files: Set<string>): string[] {
   return out;
 }
 
-/** The Ruby sources an RSpec spec names by convention: spec/models/user_spec.rb names app/models/user.rb, spec/lib/parser_spec.rb names lib/parser.rb, and an engine's engines/x/spec/... names engines/x/app/... the same way. */
+/** The Ruby sources an RSpec spec or a Minitest test names by convention: spec/models/user_spec.rb and test/models/user_test.rb name app/models/user.rb, test/lib/parser_test.rb and a gem's test/parser_test.rb name lib/parser.rb, and an engine's engines/x/test/... names engines/x/app/... the same way. */
 function conventionRubySubjects(test: string, files: Set<string>): string[] {
-  const m = /^((?:.+\/)?)spec\/(.+)_spec\.rb$/.exec(test);
-  return m ? [`${m[1]}app/${m[2]}.rb`, `${m[1]}${m[2]}.rb`].filter(f => files.has(f)) : [];
+  const m = /^((?:.+\/)?)(spec|test)\/(.+)_\2\.rb$/.exec(test);
+  return m ? ['app/', 'lib/', ''].map(dir => `${m[1]}${dir}${m[3]}.rb`).filter(f => files.has(f)) : [];
 }
 
 export interface BuildOptions {
@@ -553,7 +686,7 @@ export function buildGraph(repoRoot: string, opts: BuildOptions = {}): Graph {
   const rust = rustEdges(all, rel => readRepoFile(repoRoot, rel, maxBytes));
   for (const t of rust.tests) graph.tests.add(t);
   for (const e of rust.edges) addEdge(graph, e.dependency, e.dependent, e.via);
-  const django = djangoEdges({ files: [...files], tests: graph.tests, read: rel => pySources.get(rel) ?? readRepoFile(repoRoot, rel, maxBytes), code: pythonCode, resolveDotted: dotted => pythonPatchTarget(files, dotted) });
+  const django = djangoEdges({ files: [...files], tests: graph.tests, read: rel => pySources.get(rel) ?? readRepoFile(repoRoot, rel, maxBytes), code: pythonCode, resolveDotted: (dotted, from) => pythonPatchTarget(files, from, dotted) });
   for (const e of django) addEdge(graph, e.dependency, e.dependent, 'framework');
   for (const test of graph.tests) for (const subject of [...conventionBins(test, files), ...conventionRubySubjects(test, files)]) addEdge(graph, subject, test, 'convention');
   if (opts.goneSources) {
@@ -600,6 +733,25 @@ export function testsFor(graph: Graph, file: string, declarations: Record<string
   if (declaredNone) provenance.push(`${file}: declared no lane needed (.gstack/pregate.json dependencies)`);
   if (tests.size === 0 && !declaredNone) provenance.push(...noLaneExplanation(graph, file));
   return { file, tests: [...tests].sort(), provenance, declaredNone };
+}
+
+/** The `dependencies` targets that can never select a test: nothing at that path, or a file that is no test and that no test depends on (#5377). `at` keeps the entries whose glob covers one of those paths. */
+export function deadDependencies(graph: Graph, declarations: Record<string, string[]>, at?: readonly string[]): string[] {
+  const lines: string[] = [];
+  for (const [glob, targets] of Object.entries(declarations)) {
+    if (at && !at.some(f => matchesAny([glob], f))) continue;
+    for (const target of new Set(targets)) {
+      if (graph.tests.has(target) || testsFor(graph, target).tests.length) continue;
+      lines.push(`dependencies[${JSON.stringify(glob)}] names ${target}, which selects no test: ${graph.files.has(target) && !isTestFile(target) ? 'it is not a test file by its name, and no test depends on it' : 'no such file'}`);
+    }
+  }
+  return lines;
+}
+
+/** `deadDependencies` for a whole policy; the repo is read only when an entry names something that is not plainly a test file. */
+export function deadDependenciesIn(repoRoot: string, declarations: Record<string, string[]>): string[] {
+  const plain = (t: string) => isTestFile(t) && fs.existsSync(path.join(repoRoot, t));
+  return Object.values(declarations).flat().every(plain) ? [] : deadDependencies(buildGraph(repoRoot, { declarations }), declarations);
 }
 
 /** Why the graph may have missed a file's tests: unresolved repo-path specifiers in test files and unfollowed `extends`. */

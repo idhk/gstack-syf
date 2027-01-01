@@ -17,8 +17,7 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { generateAsideSetup, generateAsideCookbook, generateAsideResearch, asideExecPrelude, asideResearchSend, ASIDE_LOCAL_HOST_RULE } from '../scripts/resolvers/aside';
-import { generateTestBootstrap } from '../scripts/resolvers/testing';
+import { generateAsideSetup, generateAsideCookbook, generateAsideResearch, asideExecPrelude, ASIDE_LOCAL_HOST_RULE } from '../scripts/resolvers/aside';
 import { generateBrowseFallback, generateBrowseSetup, generateUntrustedContentWarning } from '../scripts/resolvers/browse';
 import { RESOLVERS } from '../scripts/resolvers/index';
 import { HOST_PATHS } from '../scripts/resolvers/types';
@@ -38,10 +37,10 @@ const setupProbe = setup.match(/```bash\n([\s\S]*?)```/)![1];
 const BARE_ASIDE_EXEC = /^\s*aside exec "/m;
 
 /** Skills whose generated docs must drive the browser through Aside, with the `$B` fallback. */
-const BROWSING_SKILLS = ['browse', 'qa', 'qa-only', 'design-review', 'scrape', 'benchmark', 'canary', 'land-and-deploy', 'devex-review', 'design-consultation'];
+const BROWSING_SKILLS = ['browse', 'scrape', 'benchmark', 'canary', 'design-consultation'];
 
 /** Skills that inline no scripts of their own and therefore carry the cookbook too. */
-const COOKBOOK_SKILLS = ['browse', 'devex-review'];
+const COOKBOOK_SKILLS = ['browse'];
 
 describe('Aside driver contract ({{ASIDE_SETUP}})', () => {
   test('is registered as a resolver', () => {
@@ -160,10 +159,10 @@ describe('Aside driver contract ({{ASIDE_SETUP}})', () => {
   });
 
   test('probe honors the GSTACK_SKIP_ASIDE=1 opt-out and bounds the readiness call even on stock macOS', () => {
-    // Opt-out short-circuits to NEEDS_ASIDE before `command -v aside` is even consulted.
+    // Opt-out short-circuits to ASIDE_SKIPPED, which carries no download pitch, before the absent-CLI answer.
     // E7 (#2902): the installer's ~/.local/bin is not on the default macOS PATH, so the probe falls back to it.
     expect(setupProbe).toContain('_A=aside; command -v aside >/dev/null || _A=$(command -v ~/.local/bin/aside)');
-    expect(setupProbe).toMatch(/if \[ "\$\{GSTACK_SKIP_ASIDE:-\}" = "1" \] \|\| \[ -z "\$_A" \]; then\n\s*echo "NEEDS_ASIDE: \$\{GSTACK_PLATFORM:-\$\(uname\)\}"/);
+    expect(setupProbe).toMatch(/if \[ "\$\{GSTACK_SKIP_ASIDE:-\}" = "1" \]; then echo "ASIDE_SKIPPED: [^\n]+\nelif \[ -z "\$_A" \]; then\n\s*echo "NEEDS_ASIDE: \$\{GSTACK_PLATFORM:-\$\(uname\)\}"/);
     // Deadline chain: gtimeout (coreutils on macOS) → timeout (Linux) → perl alarm (stock macOS ships neither).
     expect(setupProbe).toContain('gtimeout 30 "$@"');
     expect(setupProbe).toContain('timeout 30 "$@"');
@@ -255,7 +254,7 @@ describe('Aside driver contract ({{ASIDE_SETUP}})', () => {
       // Both ways out stay reachable: opted out, and Aside not installed (empty PATH dir).
       const sh = shells[0];
       const optOut = spawnSync(sh, ['-c', setupProbe], { env: { PATH: base, GSTACK_SKIP_ASIDE: '1', GSTACK_PLATFORM: 'Darwin' }, encoding: 'utf8', timeout: 30_000 });
-      expect(optOut.stdout.trim()).toBe('NEEDS_ASIDE: Darwin');
+      expect(optOut.stdout.trim()).toBe("ASIDE_SKIPPED: GSTACK_SKIP_ASIDE=1 (don't offer Aside)");
       const noAside = spawnSync(sh, ['-c', setupProbe], { env: { HOME: path.join(dir, 'no-home'), PATH: shellPath(path.join(dir, 'gt')), GSTACK_PLATFORM: 'Linux' }, encoding: 'utf8', timeout: 30_000 });
       expect(noAside.stdout.trim()).toBe('NEEDS_ASIDE: Linux');
       // E7 (#2902): installed only at ~/.local/bin (not on the macOS login PATH) is still found, and named.
@@ -328,7 +327,6 @@ describe('browser fallback ({{BROWSE_FALLBACK}})', () => {
       const text = fs.readFileSync(path.join(ROOT, file), 'utf8');
       expect({ file, nonReady: text.includes('any non-READY') }).toEqual({ file, nonReady: true });
     }
-    expect(RESOLVERS.QA_METHODOLOGY(ctx)).toContain('Reuse the caller\'s BROWSER SETUP and owned artifact paths: Aside READY, otherwise `$B`');
     const consultation = fs.readFileSync(path.join(ROOT, 'design-consultation/SKILL.md.tmpl'), 'utf8');
     expectMentions(consultation, [['do not', 'build', 'offer']], 'consultation');
     expect(consultation.indexOf('The browser is optional here.')).toBeLessThan(consultation.indexOf('{{BROWSE_FALLBACK}}'));
@@ -482,19 +480,8 @@ describe('web research ({{ASIDE_RESEARCH}})', () => {
     expect(cookbookBlock.split('\n')[0]).toBe(prelude);
   });
 
-  test('the test-bootstrap research step (B2) routes through the same _aside_exec prelude', () => {
-    const bootstrap = generateTestBootstrap(ctx);
-    // CEO-12: the query travels in an agent-written file and goes out through the shared research send block.
-    expect(bootstrap).toContain('PROMPT_FILE=$(mktemp "${_GT:?}/aside-prompt.XXXXXX")');
-    expect(bootstrap).toContain('Prompt file text: `the best [runtime] test framework');
-    expect(bootstrap).toContain('```bash\n' + asideResearchSend(ctx) + '\n```');
-    expect(asideResearchSend(ctx).startsWith(asideExecPrelude(ctx) + '\n')).toBe(true);
-    expect(bootstrap).not.toMatch(BARE_ASIDE_EXEC);
-    // Same degradation ladder: WebSearch when the host has it, built-in table last.
-  });
-
   test('every template carrying {{ASIDE_RESEARCH}} renders the section exactly once', () => {
-    expect(carriers).toEqual(expect.arrayContaining(['design-consultation', 'office-hours', 'plan-ceo-review', 'plan-devex-review', 'plan-eng-review', 'review']));
+    expect(carriers).toEqual(expect.arrayContaining(['design-consultation']));
     for (const { skill, renderedRel } of carrierEntries) {
       const md = fs.readFileSync(path.join(ROOT, renderedRel), 'utf-8');
       expect({ skill, count: md.split('## Web research runs in Aside').length - 1 }).toEqual({ skill, count: 1 });
@@ -516,22 +503,7 @@ describe('web research ({{ASIDE_RESEARCH}})', () => {
 describe('browser consolidation tripwires', () => {
   test('every browsing skill carries the Aside contract followed by the $B fallback', () => {
     for (const skill of BROWSING_SKILLS) {
-      let md = fs.readFileSync(path.join(ROOT, skill, 'SKILL.md'), 'utf-8');
-      if (skill === 'qa' || skill === 'qa-only') {
-        expect(md).toContain('sections/browser-setup.md');
-        expect(md).not.toContain('## BROWSER SETUP (Aside');
-        if (skill === 'qa-only') {
-          expect(md).toContain('Read `sections/browser-setup.md` relative to the installed `qa`');
-          expect(fs.existsSync(path.join(ROOT, skill, 'sections/browser-setup.md'))).toBe(false);
-        }
-        md += fs.readFileSync(path.join(ROOT, 'qa/sections/browser-setup.md'), 'utf8');
-      }
-      if (skill === 'land-and-deploy') {
-        expect(md).toContain('sections/canary.md');
-        expect(md).not.toContain('## BROWSER SETUP (Aside');
-        expect(md).not.toContain('## Third-Party Web Actions');
-        md += fs.readFileSync(path.join(ROOT, 'land-and-deploy/sections/canary.md'), 'utf8');
-      }
+      const md = fs.readFileSync(path.join(ROOT, skill, 'SKILL.md'), 'utf-8');
       const aside = md.indexOf('## BROWSER SETUP (Aside');
       const fb = md.indexOf("## Browser fallback: gstack's own headless browser");
       expect({ skill, hasAside: aside >= 0, hasFallback: fb >= 0, fallbackAfterAside: fb > aside }).toEqual({ skill, hasAside: true, hasFallback: true, fallbackAfterAside: true });
@@ -547,12 +519,6 @@ describe('browser consolidation tripwires', () => {
     const generated = [
       'browse/SKILL.md',
       'canary/SKILL.md',
-      'design-review/SKILL.md',
-      'devex-review/SKILL.md',
-      'land-and-deploy/sections/canary.md',
-      'qa/sections/browser-setup.md',
-      'qa/sections/qa-patterns.md',
-      'qa/sections/worst-case.md',
       'scrape/SKILL.md',
     ];
     for (const rel of generated) {
@@ -562,13 +528,10 @@ describe('browser consolidation tripwires', () => {
     }
   });
 
-  test('all 9 Aside HOOK recipes use a CSP-safe idempotent arrow function, catch commit-time redirects, and re-install after load', async () => {
+  test('all 5 Aside HOOK recipes use a CSP-safe idempotent arrow function, catch commit-time redirects, and re-install after load', async () => {
     const sources = [
       { rel: 'browse/SKILL.md', expected: 2 },
-      { rel: 'design-review/SKILL.md', expected: 2 },
-      { rel: 'qa/sections/qa-patterns.md', expected: 1 },
       { rel: 'canary/SKILL.md', expected: 2 },
-      { rel: 'land-and-deploy/sections/canary.md', expected: 1 },
       { rel: 'scrape/SKILL.md', expected: 1 },
     ];
     const extracted: Array<{ label: string; script: string }> = [];
@@ -580,7 +543,7 @@ describe('browser consolidation tripwires', () => {
       expect({ rel, count: scripts.length }).toEqual({ rel, count: expected });
       scripts.forEach((script, i) => extracted.push({ label: `${rel}#${i + 1}`, script }));
     }
-    expect(extracted).toHaveLength(9);
+    expect(extracted).toHaveLength(5);
 
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     const runHookScript = async (script: string, redirectOnCommit: boolean) => {

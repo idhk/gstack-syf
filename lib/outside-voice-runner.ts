@@ -20,6 +20,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parseReceipt, RESULT_FORMAT_HEADER } from './autoplan-reconcile';
 import { codexCatalogOverrideArgs } from './codex-model-catalog';
+import { codexServiceArgs } from './codex-services';
 import { isOfflineEnv } from './default-base';
 import { CODEX_EFFORT_LEVELS } from './model-catalog';
 import { MODEL_FAMILIES, PARTICLE_MODEL_RE } from './model-families';
@@ -29,7 +30,8 @@ import { runScriptSync } from './script-invocation';
 
 export { usageFromEvents };
 
-export type RunnerId = 'codex-cli' | 'api' | 'host-subagent';
+/** `claude-code` reads a default /autoplan run's plan (lib/autoplan-reader.ts); gstack-outside-voice offers only RUNNER_IDS. */
+export type RunnerId = 'codex-cli' | 'api' | 'host-subagent' | 'claude-code';
 export const RUNNER_IDS: readonly RunnerId[] = ['codex-cli', 'api', 'host-subagent'];
 export type ModelFamily = 'anthropic' | 'openai' | 'google' | 'xai' | 'deepseek' | 'qwen' | 'zai' | 'moonshot' | 'meta' | 'mistral' | 'minimax' | 'unknown';
 
@@ -52,6 +54,8 @@ export interface RunnerRequest {
   binDir?: string;
   /** codex-cli: the gate's default reasoning effort, resolved by gstack-codex-probe check-effort (GSTACK_CODEX_EFFORT, then config codex_effort, then this); unset keeps high. */
   effort?: string;
+  /** codex-cli: start without the project's AGENTS.md, for a prompt that already holds what to read. */
+  noProjectDocs?: boolean;
   /** codex-cli: grace period in milliseconds between SIGTERM and SIGKILL on cancel or timeout (defaults to 10000). */
   killGraceMs?: number;
 }
@@ -114,7 +118,7 @@ export function expandModelAlias(model: string): string {
   return trimmed;
 }
 
-/** Family from a model id (`openai/gpt-6.3-astra`, `claude-opus-5-5`, `gpt-5.4`) or canonical short alias (`astra`, `carbon`, `neon`, `opus`) for cross-family matching; `unknown` when no rule matches. */
+/** Family from a model id (`openai/gpt-6.3-astra`, `claude-opus-5-6`, `gpt-5.4`) or canonical short alias (`astra`, `carbon`, `neon`, `opus`) for cross-family matching; `unknown` when no rule matches. */
 export function modelFamily(model: string | undefined | null): ModelFamily {
   const id = (model ?? '').trim().toLowerCase();
   if (!id) return 'unknown';
@@ -272,9 +276,10 @@ class CodexCliRunner implements OutsideRunner {
     fs.rmSync(req.outFile, { force: true });
     fs.rmSync(lastMessageFile, { force: true });
     const modelArgs = isSafeUnquotedCodexModel(selected) ? ['-c', `model=${selected}`] : ['--model', selected];
-    const catalogArgs = codexCatalogOverrideArgs({ model: selected, env });
-    const argv = ['codex', 'exec', '-', '-C', req.cwd, '-s', sandbox, ...modelArgs, ...catalogArgs, '-c', 'skills.include_instructions=false',
-      '-c', `model_reasoning_effort=${effort}`, '-c', 'web_search=cached', '--json', '-o', lastMessageFile];
+    const serviceArgs = codexServiceArgs({ cwd: req.cwd, env });
+    const catalogArgs = codexCatalogOverrideArgs({ model: selected, args: serviceArgs, env });
+    const argv = ['codex', 'exec', '-', '-C', req.cwd, '-s', sandbox, ...modelArgs, ...serviceArgs, ...catalogArgs, '-c', 'skills.include_instructions=false',
+      '-c', `model_reasoning_effort=${effort}`, '-c', 'web_search=cached', ...(req.noProjectDocs ? ['-c', 'project_doc_max_bytes=0'] : []), '--json', '-o', lastMessageFile];
     this.child = Bun.spawn(argv, { cwd: req.cwd, env, stdin: new Blob([prompt]), stdout: Bun.file(eventsFile), stderr: Bun.file(stderrFile) });
     let timerFired = false;
     const timer = setTimeout(() => {

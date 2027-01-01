@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bun --no-env-file --config=/dev/null
+#!/usr/bin/env -S bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null
 /**
  * Generate the QM edition (hosts/qm.ts) into qm/sandbox/skills/<id>/,
  * qm/sandbox/tools/<id>/ and qm/edition.json.
@@ -16,8 +16,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { QM_EDITION, QM_IMAGE_COMMANDS, QM_POSIX_COMMANDS, type QmPart, type QmSkill, type QmTool } from '../hosts/qm';
-import { generateFlowAudit } from './resolvers/flow-audit';
-import type { TemplateContext } from './resolvers/types';
+import { USER_TEXT_RULE } from '../lib/user-text-rule';
+import { REVIEW_BOUNDARIES, REVIEW_CRITERIA } from '../lib/short-review';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const HEADING = /^(#{1,6}) +(.+?) *$/;
@@ -102,13 +102,12 @@ function cutPart(part: QmPart, where: string): string {
 
 function applyResolvers(text: string, where: string): string {
   return text.replace(/\{\{([A-Z_]+)(?::([^}]*))?\}\}/g, (match, name: string, arg?: string) => {
-    if (name === 'FLOW_AUDIT') {
-      return generateFlowAudit({ host: 'claude', skillName: where, paths: { binDir: '' } } as TemplateContext, arg !== undefined ? [arg] : undefined);
+    if (name === 'SHORT_REVIEW') {
+      if (arg === 'boundaries') return REVIEW_BOUNDARIES;
+      if (arg === 'criteria') return REVIEW_CRITERIA;
     }
-    if (!QM_EDITION.dropResolvers.includes(name)) {
-      throw new Error(`${where}: unmapped placeholder ${match}; add it to QM_EDITION.dropResolvers or drop its block`);
-    }
-    return '';
+    if (name === 'USER_TEXT_RULE') return USER_TEXT_RULE;
+    throw new Error(`${where}: unmapped placeholder ${match}; map it in applyResolvers or drop its block`);
   });
 }
 

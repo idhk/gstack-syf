@@ -27,26 +27,12 @@ function readScript(rel: string): string {
 // must also restore the backup when the swap fails (same failure class:
 // backup deletion after a failed mv).
 describe("#2679: skill-content mktemp guards", () => {
-  test("the shared free-text block guards each mktemp with a loud exit (it creates /spec's REDACT_FILE)", () => {
-    // CEO-12 moved REDACT_FILE's creation from the redact-doc resolver into the
-    // shared free-text block (scripts/resolvers/free-text-file.ts).
+  test("the shared free-text block guards each mktemp with a loud exit (it creates /spec's text files)", () => {
+    // The shared free-text block is scripts/resolvers/free-text-file.ts.
     const body = readScript("scripts/resolvers/free-text-file.ts");
     expect(body).toMatch(/=\$\(mktemp "\\\$\{_GT:\?\}\/\$\{f\.stem\}\.XXXXXX"\) \|\| \{ echo "Not sent: [^"]*" >&2; exit 1; \}/);
     const rendered = readScript("spec/sections/gate-and-file.md");
-    expect(rendered).toMatch(/REDACT_FILE=\$\(mktemp "\$\{_GT:\?\}\/spec\.XXXXXX"\)\s*\|\|\s*\{[^}]*exit 1/);
-  });
-
-  test("ship pr-body template guards PR_BODY_FILE=$(mktemp ...) with a loud exit", () => {
-    const body = readScript("ship/sections/pr-body.md.tmpl");
-    // G3 (#2952): the mktemp now carries a ${TMPDIR:-/tmp} template.
-    expect(body).toMatch(/PR_BODY_FILE=\$\(mktemp "\$\{TMPDIR:-\/tmp\}\/[^"]+"\)\s*\|\|\s*\{[^}]*exit 1/);
-  });
-
-  test("ship pr-body GitLab path sends the SCANNED file through gstack-post, never a re-rendered heredoc", () => {
-    const body = readScript("ship/sections/pr-body.md.tmpl");
-    expect(body).toContain('gstack-post pr-create --base <base> --title-file "$TITLE_FILE" --body-file "${PR_BODY_FILE:?restore the composed body path}"');
-    expect(body).not.toMatch(/glab mr (?:create|update)/);
-    expect(body).not.toMatch(/cat <<'EOF'/);
+    expect(rendered).toMatch(/BODY_FILE=\$\(mktemp "\$\{_GT:\?\}\/spec\.XXXXXX"\)\s*\|\|\s*\{[^}]*exit 1/);
   });
 
   test("gstack-upgrade vendored block guards mktemp -d and clone with loud aborts", () => {
@@ -100,8 +86,6 @@ describe("G3: mktemp honors TMPDIR in logging bins and lane-owned skill bash", (
     "bin/gstack-question-preference",
     "bin/gstack-jsonl-merge",
     "bin/gstack-distill-free-text",
-    "ship/sections/pr-body.md.tmpl",
-    "document-release/sections/release-body.md.tmpl",
   ];
   for (const rel of FILES) {
     test(`${rel}: every temp-dir mktemp uses a \${TMPDIR:-/tmp} template`, () => {

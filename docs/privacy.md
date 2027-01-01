@@ -22,12 +22,12 @@ failure) it asks GitHub for the latest version: a `git ls-remote` of
 moved past your checkout, a GET of `api.github.com`'s compare endpoint for the
 two commit SHAs. GitHub sees your IP address; nothing about you or your code is
 sent. Turn the check off with
-`gstack-config set update_check false`.
+`gstack-config set update_check false`. `/gstack-upgrade` still asks GitHub for
+the newest version when you run it.
 
 **Outside reviews (on by default; the first one prints a notice).** Plan
-reviews, `/autoplan`, `/review` and `/gstack-ship` adversarial passes, `/gstack-ship`'s design
-check, `/design-review`, `/design-consultation`, `/office-hours`,
-`/document-release` and `/spec` can
+reviews, `/autoplan --full`, `/review` and `/gstack-ship` adversarial passes, `/gstack-ship`'s design
+check and `/design-consultation` can
 ask a second model for an independent review: Codex under Claude Code, Claude
 Code under Codex. That sends the review prompt and the relevant code, diff or
 plan to that provider, using your own Codex or Claude Code login. The first

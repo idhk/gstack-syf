@@ -27,14 +27,14 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { unresolvedCapStopAt } from '../../lib/branch-review-rounds';
+import { landRefusal } from '../../lib/land-check';
 import { checkWaveConstituentHolds } from './ship-queue-wave';
+import { RUN_A_TEST, allSkipped } from '../../lib/ci-verdict';
 import { ciAtHead, type QueueContext } from '../../lib/ship-queue';
 import { git, writeJsonAtomic, type QueueFailure } from './ship-queue-gate';
 import { acquireLandLock, lockLabel, type HeldLandLock, type LandLock, type LandLockPhase } from './ship-queue-land-lock';
 import { waitChecks } from '../../lib/ship-queue-land';
 import { verifyPostMerge } from './ship-queue-post-merge';
-import { bindTrainReceipt } from './ship-queue-train-gate';
 import { checkRun, prInfo, type PrInfo } from './ship-queue-train-github';
 import { landPlan } from '../../lib/plan-record';
 import { landMessage, mergeArgs, messageLines } from '../../lib/squash-message';
@@ -146,10 +146,10 @@ async function mergeAt(ctx: QueueContext, s: Slot, head: string, base: string): 
   const target = prInfo(ctx, pr);
   if ('error' in target) return outPending({ code: 'QUEUE_PROOF_MISSING', message: target.error }, s.lines, s.rerun, s.run);
   if (target.baseRefName && target.baseRefName !== ctx.base) return retargeted(s, target.baseRefName, ctx.base);
-  const mergeStop = unresolvedCapStopAt(ctx.repoRoot, process.env, { branch: target.headRefName, requireBranch: true, head: s.pin, body: target.body ?? '', base: ctx.base });
-  if (mergeStop.blocked) {
+  const refused = landRefusal(ctx, pr, s.pin);
+  if (refused) {
     if (s.lock.held?.lock.phase !== 'merging' && s.lock.held?.lock.phase !== 'pushing') s.lock.effect = false;
-    return outRefused({ code: 'QUEUE_NOT_READY', message: mergeStop.reason }, s.lines, 'resolve the active owner shipping hold or stop lock before merging', s.run);
+    return outRefused(refused, s.lines, `settle that, then ${s.rerun}`, s.run);
   }
   const mergeWaveHold = checkWaveConstituentHolds(s.env, target.headRefName);
   if (mergeWaveHold) {
@@ -204,9 +204,7 @@ function slotPlan(s: Slot, info: PrInfo): TrainOut | null {
 async function landDirect(ctx: QueueContext, s: Slot, info: PrInfo, base: string, why: string): Promise<TrainOut> {
   const pr = s.t.slots[s.i]!.pr;
   if (info.headRefOid !== s.pin) return stopped(s.env, s.t, 'QUEUE_TRAIN_MOVED', `#${pr}'s head is ${info.headRefOid.slice(0, 12)}, not its pin ${s.pin.slice(0, 12)}`, base, s.lines, true);
-  const shipped = bindTrainReceipt(ctx.repoRoot, `refs/remotes/${s.env.remote}/${ctx.base}`, info.body, pr, [s.pin], false);
-  s.lines.push(shipped.line, ...(shipped.depthLine ? [shipped.depthLine] : []), `MODE: direct (${why})`);
-  if (!shipped.ok) return outRefused({ code: shipped.code, message: shipped.message }, s.lines, `#${pr}'s lane runs /gstack-ship at its pin and READYs again`, s.run);
+  s.lines.push(`MODE: direct (${why})`);
   const plan = slotPlan(s, info);
   if (plan) return plan;
   recordLanding(s, 'direct', null, base);
@@ -229,9 +227,6 @@ async function landUpdate(ctx: QueueContext, s: Slot, info: PrInfo, base: string
     const commit = git(root, ['commit-tree', '--no-gpg-sign', s.target.tree, '-p', pin, '-p', base, '-m', message], { ...process.env, ...STAMP_IDENTITY }).out;
     if (!isSha(commit)) return outFailed({ code: 'QUEUE_LAND_CONFLICT', message: `cannot create the ${what} commit for tree ${s.target.tree.slice(0, 12)}; nothing pushed` }, s.lines, `${Q} train status --train ${t.nonce}`, s.run);
     if (![pin, commit, j?.stamp_commit].includes(info.headRefOid)) return stopped(env, t, 'QUEUE_TRAIN_MOVED', `#${pr}'s head is ${info.headRefOid.slice(0, 12)}, not its pin ${pin.slice(0, 12)}`, base, s.lines, true);
-    const shipped = bindTrainReceipt(root, `refs/remotes/${env.remote}/${ctx.base}`, info.body, pr, [pin], !!t.slots[s.i]!.base_red);
-    s.lines.push(shipped.line, ...(shipped.depthLine ? [shipped.depthLine] : []));
-    if (!shipped.ok) return outRefused({ code: shipped.code, message: shipped.message }, s.lines, `#${pr}'s lane runs /gstack-ship at its pin and READYs again`, s.run);
     const plan = slotPlan(s, info);
     if (plan) return plan;
     if (!t.gated) {
@@ -274,6 +269,7 @@ async function landUpdate(ctx: QueueContext, s: Slot, info: PrInfo, base: string
     const fix = `wait for ${missing.join(', ')} to pass on ${j.stamp_commit.slice(0, 12)} (dispatch the workflow on ${head.headRefName} if it never ran), then ${s.rerun}`;
     return outPending({ code: 'QUEUE_NOT_READY', message: `required checks missing or not green on the ${what} commit ${j.stamp_commit.slice(0, 12)}: ${missing.join(', ')}`, fix }, s.lines, fix, s.run);
   }
+  if (ci.skipped) return outPending({ code: 'QUEUE_NOT_READY', message: allSkipped(j.stamp_commit), fix: RUN_A_TEST }, s.lines, `get a test to run on ${j.stamp_commit.slice(0, 12)}, then ${s.rerun}`, s.run);
   if (!ci.green) return outPending({ code: 'QUEUE_NOT_READY', message: `checks on the ${what} commit ${j.stamp_commit.slice(0, 12)} are not green` }, s.lines, `gstack-pr-wait ${pr} --until green && ${s.rerun}`, s.run);
   return mergeAt(ctx, s, j.stamp_commit, j.base);
 }
@@ -367,10 +363,10 @@ async function landSlot(ctx: QueueContext, s: Slot, chain: Link[], o: TrainLandO
   if ('error' in info) return outRefused({ code: 'QUEUE_PROOF_MISSING', message: info.error }, s.lines, rerun, run);
   if (info.isCrossRepository) return outRefused({ code: 'QUEUE_TRAIN_UNTRUSTED', message: `#${o.pr} is a fork head; train land pushes and merges only crew branches` }, s.lines, 'none', run);
   if (info.baseRefName && info.baseRefName !== ctx.base) return retargeted(s, info.baseRefName, ctx.base);
-  const slotStop = unresolvedCapStopAt(ctx.repoRoot, process.env, { branch: info.headRefName, requireBranch: true, head: pin, body: info.body ?? '', base: ctx.base });
-  if (slotStop.blocked) {
+  const refused = landRefusal(ctx, o.pr, pin);
+  if (refused) {
     if (s.lock.held?.lock.phase !== 'merging' && s.lock.held?.lock.phase !== 'pushing') s.lock.effect = false;
-    return outRefused({ code: 'QUEUE_NOT_READY', message: slotStop.reason }, s.lines, 'resolve the active owner shipping hold or stop lock before merging', run);
+    return outRefused(refused, s.lines, `settle that, then ${rerun}`, run);
   }
   const slotWaveHold = checkWaveConstituentHolds(env, info.headRefName);
   if (slotWaveHold) {

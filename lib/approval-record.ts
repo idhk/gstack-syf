@@ -7,7 +7,7 @@
  * thread pastes it into its report.
  *
  * The record is display and audit only. It is not an approval citation
- * (lib/approval-citations.ts stays the one enforced mechanism): every cell is
+ * (lib/approval-citations.ts reads those): every cell is
  * escaped so the rendered table cannot be parsed as an `Approved by ...`
  * citation, a mention, an image or hidden HTML.
  *
@@ -50,7 +50,7 @@ export interface ApprovalRow {
   scope: string; pending: string; outcome: Outcome; source: string; branch: string; recorded_at: string;
   /** Set by import when the gate was answered in an agent's own words (--words-by); lib/plan-record.ts refuses such a row as a plan approval. */
   words_by?: string;
-  /** Set by gstack-approvals gate only: lib/gate-dispositions.ts's checksum over the row's canonical fields (catches an edit; not authentication). */
+  /** On rows an older `gstack-approvals gate` wrote: a checksum over the row's fields. */
   digest?: string;
   tool_channel?: ToolChannel;
   lab_name?: string;
@@ -245,9 +245,9 @@ const RUN_ID_STAMP = /(?:(?<!\d)\d{1,6}-)?(?:\d{14}|\d{8}-\d{6})$/;
  * (harness-evals #507). Only a phone finding that starts inside that token of the scope field is skipped; the reason, the words
  * and every other field, a grant-shaped excerpt pasted into them included, are scanned as usual.
  */
-const GRANT_STOP_SCOPE = /^review_round_grant [0-9a-f]{40} pr=[1-9]\d* kind=fix-check stop=([\w.:-]{1,120}) findings=\S+$/;
+const GRANT_STOP_SCOPE = /^review_round_grant [0-9a-f]{40}(?:[0-9a-f]{24})? pr=[1-9]\d* kind=fix-check stop=([\w.:-]{1,120}) findings=\S+$/;
 /** A rendered table row whose Covers cell, the one before Still pending, is a whole GRANT_STOP_SCOPE. */
-const GRANT_STOP_ROW = /^\| .* \| (review_round_grant [0-9a-f]{40} pr=[1-9]\d* kind=fix-check stop=)([\w.:-]{1,120}) findings=[^\s|]+ \| (?:[^|\\]|\\.)* \|$/d;
+const GRANT_STOP_ROW = /^\| .* \| (review_round_grant [0-9a-f]{40}(?:[0-9a-f]{24})? pr=[1-9]\d* kind=fix-check stop=)([\w.:-]{1,120}) findings=[^\s|]+ \| (?:[^|\\]|\\.)* \|$/d;
 
 /**
  * A relayed approval's channel provenance token in `--source` (`<channel>:<chat id>:<message id>`, e.g.
@@ -394,7 +394,7 @@ export function cell(text: string, cap = 400): string {
     .replace(/(approved)(\s+)(by)/gi, '$1&#32;$3');
 }
 
-/** The rendered table's header row and the footer's closing words; lib/ship-receipt-prose.ts recognizes the block by them. */
+/** The rendered table's header row and the footer's closing words. */
 export const APPROVALS_TABLE_HEADER = '| Date | Asked | Exact words | Outcome | Covers | Still pending |';
 export const APPROVALS_FOOTER_END = '(display only; not an approval citation).';
 
@@ -537,6 +537,7 @@ export function importAutoplan(runDir: string, branch: string, by?: string, env:
   const plan = reviewedPlan(runDir, run);
   const planTitle = firstTitle(plan.text) ?? 'the plan';
   const planSha = plan.sha;
+  const planName = !run.direct ? `the reviewed plan (sha256 ${planSha})` : `the plan (sha256 ${planSha}; ${run.phases?.plan?.outside?.status === 'completed' ? `${run.phases.plan.outside.model} read it once before approval` : run.phases?.harm?.native?.status === 'completed' ? 'one model read it for a named harm only' : 'no other model read it'})`;
   const runId = autoplanRunId(runDir, run, rows);
   const own = (run.run ?? run.id) || !rows.some(r => r.run === runId) ? rows : rows.filter(r => r.run === runId);
   const answered = own.filter(r => r.status && r.status !== 'pending' && r.answered_at && !r.carried_from);
@@ -563,7 +564,7 @@ export function importAutoplan(runDir: string, branch: string, by?: string, env:
       : answerer === 'human' ? (by ? `${by}, typed at the gate` : 'the owner, typed at the gate') : `${by ?? 'the owner'}, relayed by ${answerer}`;
     const unseen = items.filter(r => r.carried_under).map(r => stripRef(r.title ?? ''));
     const checked = [...new Set(items.map(r => r.carry_check).filter((c): c is string => !!c))];
-    const scope = [`the reviewed plan (sha256 ${planSha}), ${changed.length ? `${changed.length} recommendation(s) changed: ${changed.map(r => stripRef(r.title ?? '')).join('; ')}` : 'every recommendation taken'}`,
+    const scope = [`${planName}, ${changed.length ? `${changed.length} recommendation(s) changed: ${changed.map(r => stripRef(r.title ?? '')).join('; ')}` : 'every recommendation taken'}`,
       unseen.length ? `taken under "do it", not seen by the owner: ${unseen.join('; ')}` : '', checked.length ? `post-cap delta checked by ${checked.join(', ')}` : ''].filter(Boolean).join('; ');
     const askHead = `Approve the plan "${planTitle}" (autoplan run `;
     const built = buildRow({

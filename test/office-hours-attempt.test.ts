@@ -350,12 +350,10 @@ describe('Office Hours real session runner with fake processes', () => {
   }, 10_000);
 });
 
-// Re-run the actual paid test bodies in an isolated Bun process, replacing BOTH
-// paid boundaries before importing them. Each scripted defect must fail once;
+// Re-run the actual paid test body in an isolated Bun process, replacing BOTH
+// paid boundaries before importing it. Each scripted defect must fail once;
 // only the last retry is valid, so weakening any oracle shortens the ledger.
 const defects = {
-  'office-hours-forcing-energy': ['runner', 'exit', 'missing', 'length', 'judge', 'axis_a', 'axis_b', 'pass'],
-  'office-hours-builder-wildness': ['runner', 'exit', 'missing', 'length', 'judge', 'axis_a', 'axis_b', 'pass'],
   'office-hours-brain-writeback': ['runner', 'exit', 'missing', 'slug', 'payload', 'frontmatter', 'title', 'tags', 'length', 'pass'],
 };
 
@@ -371,53 +369,39 @@ const root = ${JSON.stringify(ROOT)};
 const defects = ${JSON.stringify(defects)};
 const counts = {};
 const current = {};
-const signals = {};
 const deadlineFixture = ${mode === 'deadline'};
 if (deadlineFixture) mock.module(join(root, 'test/helpers/eval-budgets.ts'), () => ({ CAPTURE_MS: 300_000, CAPTURE_LONG_MS: 50 }));
 mock.module(join(root, 'test/helpers/session-runner.ts'), () => ({
   runSkillTest: async (opts) => {
     const id = opts.testName;
     if (!(opts.signal instanceof AbortSignal) || opts.signal.aborted) throw new Error('missing/live runner signal');
-    if (opts.timeout !== (id === 'office-hours-brain-writeback' ? (deadlineFixture ? 50 : 600_000) : 300_000)) throw new Error('model work budget changed');
-    signals[id] = opts.signal;
+    if (opts.timeout !== (deadlineFixture ? 50 : 600_000)) throw new Error('model work budget changed');
     const attempt = counts[id] = (counts[id] || 0) + 1;
     const defect = deadlineFixture ? 'pass' : defects[id][attempt - 1];
     if (!defect) throw new Error('unexpected extra attempt');
     current[id] = defect;
     if (defect === 'runner') throw new Error('fixture runner unavailable');
     const dir = opts.workingDirectory;
-    if (id === 'office-hours-brain-writeback') {
-      if (deadlineFixture) return new Promise(resolve => opts.signal.addEventListener('abort', () => {
-        resolve({ ...${JSON.stringify(result())}, exitReason: 'timeout' });
-      }, { once: true }));
-      if (defect !== 'missing' && defect !== 'exit') {
-        writeFileSync(join(dir, 'gbrain-calls.log'), defect === 'slug' ? 'gbrain put wrong-slug' : 'gbrain put office-hours/pixel-fund');
-      }
-      if (!['missing', 'exit', 'slug', 'payload'].includes(defect)) {
-        const fields = [defect === 'frontmatter' ? 'no header' : '---', defect === 'title' ? '' : 'title: Pixel fund', defect === 'tags' ? '' : 'tags: [fixture]', '---'];
-        let payload = fields.join('\\n') + '\\n' + 'Design detail. '.repeat(25);
-        if (defect === 'length') payload = payload.slice(0, 200);
-        writeFileSync(join(dir, 'gbrain-payloads', 'pixel-fund.md'), payload);
-      }
-    } else if (defect !== 'missing' && defect !== 'exit') {
-      const forcing = id.includes('forcing');
-      writeFileSync(join(dir, forcing ? 'q3.md' : 'unlocks.md'), 'x'.repeat(defect === 'length' ? (forcing ? 80 : 200) : 300));
+    if (deadlineFixture) return new Promise(resolve => opts.signal.addEventListener('abort', () => {
+      resolve({ ...${JSON.stringify(result())}, exitReason: 'timeout' });
+    }, { once: true }));
+    if (defect !== 'missing' && defect !== 'exit') {
+      writeFileSync(join(dir, 'gbrain-calls.log'), defect === 'slug' ? 'gbrain put wrong-slug' : 'gbrain put office-hours/pixel-fund');
+    }
+    if (!['missing', 'exit', 'slug', 'payload'].includes(defect)) {
+      const fields = [defect === 'frontmatter' ? 'no header' : '---', defect === 'title' ? '' : 'title: Pixel fund', defect === 'tags' ? '' : 'tags: [fixture]', '---'];
+      let payload = fields.join('\\n') + '\\n' + 'Design detail. '.repeat(25);
+      if (defect === 'length') payload = payload.slice(0, 200);
+      writeFileSync(join(dir, 'gbrain-payloads', 'pixel-fund.md'), payload);
     }
     return { ...${JSON.stringify(result())}, exitReason: defect === 'exit' ? 'timeout' : 'error_max_turns' };
   },
 }));
 mock.module(join(root, 'test/helpers/llm-judge.ts'), () => ({
+  RECOMMENDATION_JUDGE_MODEL: 'fixture-judge',
   judgeRecommendation: () => { throw new Error('unexpected judge'); },
-  judgePosture: async (mode, text, signal) => {
-    const id = mode === 'forcing' ? 'office-hours-forcing-energy' : 'office-hours-builder-wildness';
-    if (signal !== signals[id] || signal.aborted) throw new Error('judge cancellation not connected');
-    if (deadlineFixture) return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
-    const defect = current[id];
-    if (defect === 'judge') throw new Error('fixture judge unavailable');
-    return { axis_a: defect === 'axis_a' ? 3 : 4, axis_b: defect === 'axis_b' ? 3 : 4, reasoning: 'fixture' };
-  },
+  judgePosture: () => { throw new Error('unexpected judge'); },
 }));
-await import(join(root, 'test/skill-e2e-office-hours.test.ts'));
 await import(join(root, 'test/skill-e2e-office-hours-brain-writeback.test.ts'));
 `);
   try {
@@ -447,28 +431,28 @@ await import(join(root, 'test/skill-e2e-office-hours-brain-writeback.test.ts'));
 }
 
 describe('Office Hours actual suite lifecycle with free stubs', () => {
-  test('runner/judge deadlines finalize all three failed attempts before Bun can time out', async () => {
+  test('a runner deadline finalizes the failed attempt before Bun can time out', async () => {
     const { finals, partials, output } = await runSuiteFixture('deadline');
-    expect(finals).toHaveLength(2);
-    expect(partials).toHaveLength(2);
+    expect(finals).toHaveLength(1);
+    expect(partials).toHaveLength(1);
     for (const group of [finals, partials]) {
       const entries = group.flatMap(saved => saved.tests);
-      expect(entries).toHaveLength(3);
+      expect(entries).toHaveLength(1);
       expect(entries.every(entry => entry.passed === false && entry.exit_reason === 'timeout' && entry.attempt === 1)).toBe(true);
       expect(entries.every(entry => entry.error.includes('attempt exceeded 50ms'))).toBe(true);
     }
-    expect(output).toContain('3 fail');
+    expect(output).toContain('1 fail');
     expect(output).not.toContain('timed out after');
   }, 10_000);
 
   test('all original assertions and retry failures survive afterAll finalization in a shared directory', async () => {
     const { finals, partials } = await runSuiteFixture('retry');
-    expect(finals).toHaveLength(2);
-    expect(partials).toHaveLength(2);
+    expect(finals).toHaveLength(1);
+    expect(partials).toHaveLength(1);
     for (const group of [finals, partials]) {
       expect(group.every(saved => saved.tier === 'e2e')).toBe(true);
       const entries = group.flatMap(saved => saved.tests);
-      expect(entries).toHaveLength(26);
+      expect(entries).toHaveLength(10);
       for (const [id, expected] of Object.entries(defects)) {
         const attempts = entries.filter(entry => entry.name === '/' + id);
         expect(attempts.map(entry => entry.attempt)).toEqual(expected.map((_, i) => i + 1));
@@ -476,8 +460,8 @@ describe('Office Hours actual suite lifecycle with free stubs', () => {
         expect(attempts.slice(0, -1).every(entry => typeof entry.error === 'string' && entry.error.length > 0)).toBe(true);
         expect(attempts.at(-1).exit_reason).toBe('error_max_turns');
       }
-      expect(group.reduce((sum, saved) => sum + saved.passed, 0)).toBe(3);
-      expect(group.reduce((sum, saved) => sum + saved.failed, 0)).toBe(23);
+      expect(group.reduce((sum, saved) => sum + saved.passed, 0)).toBe(1);
+      expect(group.reduce((sum, saved) => sum + saved.failed, 0)).toBe(9);
     }
     expect(finals.every(saved => !saved._partial)).toBe(true);
   }, 60_000);
@@ -485,7 +469,7 @@ describe('Office Hours actual suite lifecycle with free stubs', () => {
   for (const mode of ['unselected', 'disabled'] as const) {
     test(`${mode} cases remain skips and create no attempts`, async () => {
       const { finals, partials, output } = await runSuiteFixture(mode);
-      expect(finals).toHaveLength(mode === 'disabled' ? 0 : 2);
+      expect(finals).toHaveLength(mode === 'disabled' ? 0 : 1);
       expect(finals.every(saved => saved.total_tests === 0 && saved.passed === 0 && saved.failed === 0)).toBe(true);
       expect(partials).toEqual([]);
       for (const id of Object.keys(defects)) {
@@ -556,11 +540,9 @@ describe('session runner native CLI max-turns exit semantics', () => {
   });
 });
 
-// Exercise the real format registrations and recommendation helper. Only the
-// native capture and SDK request boundaries are fake; no provider is reachable.
+// Exercise the real format registrations. Only the native capture is fake; no
+// provider is reachable.
 const FORMAT_CASES = [
-  ['skill-e2e-plan-format.test.ts', 'plan-ceo-review-format-mode'],
-  ['skill-e2e-plan-format.test.ts', 'plan-ceo-review-format-approach'],
   ['skill-e2e-plan-prosons.test.ts', 'plan-review-prosons-format'],
   ['skill-e2e-plan-prosons.test.ts', 'plan-review-prosons-hardstop-neg'],
   ['skill-e2e-plan-prosons.test.ts', 'plan-review-prosons-neutral-neg'],
@@ -576,28 +558,25 @@ async function runFormatLifecycle(file: string, id: string, scenario: string) {
 import { jest, mock, spyOn } from 'bun:test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-const root = ${JSON.stringify(ROOT)}, selected = ${JSON.stringify(id)}, scenario = ${JSON.stringify(scenario)};
+const root = ${JSON.stringify(ROOT)}, scenario = ${JSON.stringify(scenario)};
 const event = value => fs.appendFileSync(${JSON.stringify(facts)}, JSON.stringify(value) + '\\n');
 let attempt = 0;
-let currentSignal;
 const elapse = async ms => { jest.advanceTimersByTime(ms); };
 mock.module(path.join(root, 'test/helpers/eval-budgets.ts'), () => ({ CAPTURE_MS: 300, CAPTURE_LONG_MS: 600 }));
 mock.module(path.join(root, 'test/helpers/session-runner.ts'), () => ({
   SESSION_DRAIN_GRACE_MS: 50,
   runSkillTest: async opts => {
     const id = ++attempt;
-    currentSignal = opts.signal;
     event({ kind: 'start', id, timeout: opts.timeout, maxTurns: opts.maxTurns, model: opts.model, cwd: opts.workingDirectory });
     opts.signal?.addEventListener('abort', () => event({ kind: 'abort', id }), { once: true });
     const timeout = scenario === 'both-timeout' || (scenario === 'recover' && id === 1);
-    await elapse(timeout ? opts.timeout + 50 : scenario === 'late-judge' || scenario === 'near-success' ? 220 : 20);
+    await elapse(timeout ? opts.timeout + 50 : 20);
     event({ kind: 'ready', id, fixtureExists: fs.existsSync(opts.workingDirectory) });
     if (!timeout) {
-      const kind = selected.endsWith('-mode') || selected.endsWith('-kind');
       const text = scenario === 'bad-format' ? 'invalid' :
         'D1 — Fixture decision\\nELI10: Pick the complete contract.\\nStakes if we pick wrong: users lose updates.\\n' +
         'Recommendation: A because the indexed contract preserves deterministic outcomes.\\n' +
-        (kind ? 'Note: options differ in kind, not coverage.\\n' : 'Completeness: A=10/10, B=7/10\\n') +
+        'Completeness: A=10/10, B=7/10\\n' +
         'Pros/cons:\\nA) Complete (recommended)\\n✅ Retains all outcomes\\n✅ Preserves ordering\\n❌ More work\\n' +
         'B) Partial\\n✅ Less work\\n✅ Smaller diff\\n❌ Drops outcomes\\nNet: completeness versus implementation effort.\\n';
       fs.writeFileSync(path.join(opts.workingDirectory, 'ask-capture.md'), text);
@@ -608,14 +587,6 @@ mock.module(path.join(root, 'test/helpers/session-runner.ts'), () => ({
       costEstimate: { estimatedCost: 0.12, estimatedTokens: 528, turnsUsed: 2 } };
   },
 }));
-const fakeJudgeRequest = async (body, options) => {
-  event({ kind: 'judge-start', id: attempt, sameSignal: options?.signal === currentSignal, model: body.model });
-  const id = attempt;
-  await elapse(scenario === 'late-judge' ? 130 : 10);
-  event({ kind: 'judge-ready', id, aborted: options?.signal?.aborted ?? false });
-  return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ reason_substance: scenario === 'bad-score' ? 3 : 5, reasoning: 'fixture specific tradeoff' }) }] };
-};
-mock.module('@anthropic-ai/sdk', () => ({ default: class { messages = { create: fakeJudgeRequest }; } }));
 globalThis.fetch = () => { throw new Error('No network is permitted in this free lifecycle fixture'); };
 const { EvalCollector } = await import(path.join(root, 'test/helpers/eval-store.ts'));
 const addTest = EvalCollector.prototype.addTest;
@@ -649,7 +620,7 @@ await import(path.join(root, 'test', ${JSON.stringify(file)}));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-describe('Plan format actual capture and judge lifecycle', () => {
+describe('Plan format actual capture lifecycle', () => {
   for (const [file, id] of FORMAT_CASES) {
     for (const scenario of ['recover', 'both-timeout', 'bad-format']) {
       test(`${id}: ${scenario} finishes before retry and fixture cleanup`, async () => {
@@ -672,29 +643,7 @@ describe('Plan format actual capture and judge lifecycle', () => {
           .toBeLessThan(events.findIndex(event => event.kind === 'finalized'));
         expect(events.filter(event => event.kind === 'finalized')).toHaveLength(1);
         for (const start of starts) expect(fs.existsSync(start.cwd)).toBe(false);
-        if (scenario === 'recover' && file.includes('plan-format')) {
-          expect(entries[1].judge_scores.rec_substance).toBe(5);
-          expect(entries[1].judge_reasoning).toContain('fixture specific tradeoff');
-        }
       });
     }
-  }
-
-  for (const scenario of ['near-success', 'late-judge', 'bad-score']) {
-    test(`recommendation ${scenario} stays inside the shared work deadline`, async () => {
-      const { code, output, events, entries } = await runFormatLifecycle(FORMAT_CASES[0][0], FORMAT_CASES[0][1], scenario);
-      expect(code, output).toBe(scenario === 'near-success' ? 0 : 1);
-      expect(output).not.toContain('Unhandled error between tests');
-      expect(events.filter(event => event.kind === 'judge-start')).toHaveLength(scenario === 'near-success' ? 1 : 2);
-      expect(events.filter(event => event.kind === 'judge-start').every(event => event.sameSignal)).toBe(true);
-      expect(entries).toHaveLength(scenario === 'near-success' ? 1 : 2);
-      expect(entries.every(entry => entry.passed === (scenario === 'near-success'))).toBe(true);
-      if (scenario === 'late-judge') {
-        expect(entries.every(entry => entry.exit_reason === 'timeout' && !entry.judge_scores)).toBe(true);
-        expect(events.filter(event => event.kind === 'judge-ready').every(event => event.aborted)).toBe(true);
-      }
-      if (scenario === 'bad-score') expect(entries.every(entry => entry.judge_scores.rec_substance === 3)).toBe(true);
-      expect(events.filter(event => event.kind === 'record')).toHaveLength(entries.length);
-    });
   }
 });

@@ -133,7 +133,13 @@ publish, or run `gstack-config set transcript_ingest_mode off`.
 
 - **Sessions with no resolvable git remote** (running in `/tmp/`, scratch
   dirs, etc.) are skipped by default. Pass `--include-unattributed` to
-  the ingest helper to opt them in.
+  the ingest helper to opt them in. A remote Postgres brain gets
+  them only when you marked it personal; one marked shared, or not marked,
+  doesn't, and the run prints the
+  `gstack-config set brain_trust_policy@<id> personal` command for it.
+  A Postgres brain has its own id, so the `local` mark setup adds by itself
+  doesn't count for it. A brain your agent reaches over HTTP never gets them,
+  because its pages go through your artifacts repository.
 
 - **Repos under a `deny` trust policy** (set in `/setup-gbrain` Step 6)
   are skipped — neither code nor transcripts from those repos ingest.
@@ -157,15 +163,22 @@ against the store before anything is written:
 Artifacts (learnings, plans, retros, etc.) are never policy-filtered — the
 policy is keyed by git remote, which artifacts don't have.
 
-## What gets scanned for secrets
+## What gets checked for passwords and keys
 
-The cross-machine secret boundary is `gstack-brain-sync` (the git push
-to your private artifacts repo), which runs its own scanner before any
-content leaves this Mac. Local PGLite ingest doesn't change the exposure
-surface for content that already lives on disk in plaintext.
+Every page gstack stores in the brain is checked first: the notes and sessions
+of a memory ingest, and the reviews, plans and other pages a skill saves
+(`gstack-gbrain put`). A line that may hold a password or key becomes
+`[left out by gstack: this line may hold a password or key]`. Your own file
+stays as it is. `gstack-brain-sync` makes the same check before it publishes a
+file to your artifacts repo, and keeps back the whole file.
 
-Per-file **gitleaks** scanning during memory ingest is **opt-in** as of
-v1.33.0.0 — off by default. To re-enable it (adds ~4-8 min to cold runs
+It looks for known shapes and for words such as "password", so a password with
+no hint next to it can still get through, and now and then a harmless line is
+left out. It does not cover a repository's code: `/sync-gbrain` lets gbrain
+read the files of a repository you chose to index, as they are.
+
+**gitleaks** can scan each page of a memory ingest as well. That second scan is
+off by default. To turn it on (adds ~4-8 min to cold runs
 on a large transcript corpus), use either:
 
 ```bash
@@ -247,14 +260,14 @@ replaceable from disk on each Mac.
 
 - **Delete a page:**
   ```bash
-  gbrain delete_page <slug>
+  gbrain delete <slug> --source-id <id> --force
   ```
   Caveat: with brain-sync enabled, the page is removed from gbrain's
   index but git history retains it. For hard-delete, run `git filter-repo`
   on the brain remote.
 
 - **Bulk-delete by criteria** (V1.0.1 follow-up — `gstack-transcript-prune`
-  helper). For V1.0, use `gbrain delete <slug>` per-page or write
+  helper). For V1.0, use `gbrain delete <slug> --source-id <id> --force` per-page or write
   a small loop over `gbrain list` output.
 
 - **Disable entirely:**
@@ -308,10 +321,12 @@ Common cases:
 - **PGLite engine corrupt (V1.5)** — V1.5 ships
   `gbrain restore-from-sync` for atomic rebuild from the brain remote.
   For V1.0, manual recovery: `cd ~/.gbrain && rm -rf db && gbrain init
-  --pglite && gbrain import <brain-remote-clone-dir>`.
+  --pglite && gbrain import <brain-remote-clone-dir> --source-id default`.
+  Without a source, gbrain may import into the code project you synced and
+  write the pages there as files.
 
-- **A page has stale or wrong content** — `gbrain delete_page <slug>`,
-  then re-run `bun run bin/gstack-gbrain-sync.ts --incremental` to re-ingest from
+- **A page has stale or wrong content** — `gbrain delete <slug>
+  --source-id <id> --force`, then re-run `bun run bin/gstack-gbrain-sync.ts --incremental` to re-ingest from
   source if the source file is still on disk and unchanged.
 
 ## Privacy + audit
@@ -324,14 +339,68 @@ Common cases:
 - Brain-sync git history shows every curated artifact push with the
   user's git identity.
 
-If you find a transcript page that contains a secret (either because
-per-file scanning was off, or gitleaks missed it), the recovery path is:
-1. `gbrain delete_page <slug>` — removes from index immediately
-2. Rotate the secret (rotate it anyway as a defensive measure)
-3. If brain-sync is on: `git filter-repo --invert-paths --path <relative-path>`
-   on the brain remote for hard-delete from history
-4. If the miss looks like a gitleaks rule gap, file a gitleaks issue
+If you find a page that contains a password or key, for example one the
+check missed:
+
+1. Change the password or key at its service first. After that the old one is
+   useless, wherever a copy is left.
+2. Find every page that has it. Put the old password or key between the quotes.
+   The file names are the pages' names, without `.md`:
+
+   ```bash
+   TEXT='the old key'
+   gbrain export --dir brain-check
+   grep -rlF -- "$TEXT" brain-check
+   rm -r brain-check
+   ```
+
+   If your notes folder is a Git repository, also run
+   `git log --all --name-only --format= -S"$TEXT"` in it. That finds pages you
+   have edited since.
+3. Clean each page. You need gbrain 0.60.893.0 or newer and `jq`. First stop
+   `gbrain serve` and every agent that uses the brain: a running agent can write
+   the old text back. Set the page's name and its source (`gbrain sources list`
+   shows them) and save the page to a file:
+
+   ```bash
+   NOTE='ceo-plans/example' SOURCE='default'
+   umask 077
+   gbrain get "$NOTE" --source-id "$SOURCE" > /tmp/note.md
+   ```
+
+   Open `/tmp/note.md`, take the key out and save it. **If `gbrain get` failed
+   or the file is empty, stop here and don't run the next commands:** they delete
+   the page, and that file is your only copy. Otherwise, in the same window:
+
+   ```bash
+   bash -c "$(gbrain delete "$NOTE" --source-id "$SOURCE" --purge --dry-run | jq -r .command)"
+   gbrain pages unpurge "$NOTE" --source "$SOURCE"
+   gbrain put "$NOTE" --source-id "$SOURCE" < /tmp/note.md
+   ```
+
+   The first command ends with exit code 19. That's normal. **Never skip
+   `unpurge`:** without it, saving drops other facts from the page. The page
+   loses its old versions, its creation date and its attached files, so save
+   attached files somewhere else first. For mail or chats that gbrain imported,
+   run only the first of these three commands.
+4. If your notes folder is a Git repository, save the clean page there too:
+
+   ```bash
+   cd "$(gbrain sources list --json | jq -r --arg s "$SOURCE" '.sources[] | select(.id == $s).local_path')"
+   gbrain git commit-push -m "Clean note" -- "$NOTE.md"
+   gbrain git commit-push --push-only --keep-checkout
+   ```
+
+   Old Git commits, their remote copies, other clones and backups keep the old
+   text. If brain-sync is on, `git filter-repo --invert-paths --path <relative-path>`
+   on the brain remote takes the file out of its history.
+5. When `gbrain get "$NOTE" --source-id "$SOURCE"` shows the clean page, delete
+   the file: `rm /tmp/note.md`.
+6. If the miss looks like a gitleaks rule gap, file a gitleaks issue
    with the pattern (or extend the gitleaks config at `~/.gitleaks.toml`).
+
+On hosted gbrain.io you can't clean a page yourself. Change the key at its
+service.
 
 ## Path 4: Remote MCP setup (v1.27.0.0+)
 
@@ -397,25 +466,11 @@ Until gbrain ships:
 we always print the command rather than pretending we know who has
 permission to run it.
 
-### CLAUDE.md block in Path 4
+### CLAUDE.md
 
-Distinct from local-stdio mode. Token is **never** written to CLAUDE.md
-(many projects check CLAUDE.md into git). The block records the URL,
-the verified server version, the artifacts repo URL (if provisioned),
-and the per-repo trust policy.
-
-```markdown
-## GBrain Configuration (configured by /setup-gbrain)
-- Mode: remote-http
-- MCP URL: https://wintermute.tail554574.ts.net:3131/mcp
-- Server version: gbrain v0.27.1
-- Setup date: 2026-05-06
-- MCP registered: yes (user scope)
-- Token: stored in ~/.claude.json (do not commit; never written to CLAUDE.md)
-- Artifacts repo: github.com/garrytan/gstack-artifacts-garrytan (private)
-- Artifacts sync: artifacts-only
-- Current repo policy: read-write
-```
+`/setup-gbrain` writes nothing into CLAUDE.md or AGENTS.md (many projects check
+them into git). The token lives only in `~/.claude.json`, and
+`gstack-gbrain-detect` reads the rest live.
 
 ### Token rotation
 

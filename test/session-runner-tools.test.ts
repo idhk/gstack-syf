@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { captureSectionReads, hasDisabledOutsideReview, LONG_SECTION_CAPTURE_MS } from './helpers/auq-sdk-capture';
+import { captureSectionReads, LONG_SECTION_CAPTURE_MS } from './helpers/auq-sdk-capture';
 import { CAPTURE_MS, CAPTURE_LONG_MS } from './helpers/eval-budgets';
 import { getHermeticDirs } from './helpers/hermetic-env';
 import { runSkillTest } from './helpers/session-runner';
@@ -19,30 +19,6 @@ interface Observed {
   promptConfig: string | null;
   promptConfigMatchesState: boolean;
 }
-
-describe('outside-review disabled status in a completed report', () => {
-  const report = (status: string) => [
-    '## GSTACK REVIEW REPORT', '',
-    '| Review | Trigger | Why | Runs | Status | Findings |',
-    '| Outside Review | codex_reviews | Independent review | 0 | ' + status + ' | None |',
-  ].join('\n');
-
-  test.each(['disabled', 'Disabled', '**disabled**', '`disabled`',
-    'disabled (codex_reviews)', '__Disabled__ — configured opt-out'])('accepts semantic status %s', (status) => {
-    expect(hasDisabledOutsideReview(report(status))).toBe(true);
-  });
-
-  test.each(['', 'unavailable', 'completed', 'not disabled', 'disabledness'])('rejects status %s', (status) => {
-    expect(hasDisabledOutsideReview(report(status))).toBe(false);
-  });
-
-  test('requires the Outside Review row in the final report section', () => {
-    expect(hasDisabledOutsideReview('Outside coverage: disabled')).toBe(false);
-    expect(hasDisabledOutsideReview(report('disabled') + '\n\n' + report('completed'))).toBe(false);
-    expect(hasDisabledOutsideReview('## GSTACK REVIEW REPORT\n\n## Other context\n'
-      + '| Outside Review | codex_reviews | Independent review | 0 | disabled | None |')).toBe(false);
-  });
-});
 
 const FAKE_CLAUDE = String.raw`
   const fs = require('node:fs');
@@ -122,12 +98,12 @@ const FAKE_CLAUDE = String.raw`
   } else if (fs.existsSync('incremental-edit')) {
     const exposed = observed.args[observed.args.indexOf('--tools') + 1]?.split(',') ?? [];
     const allowed = observed.args.slice(observed.args.indexOf('--allowed-tools') + 1);
-    if (!exposed.includes('Edit') || !allowed.includes('Edit') || exposed.includes('Agent') || !exposed.includes('Bash') || !prompt.includes('Bash may additionally run exactly') || !prompt.includes('date -u +%Y-%m-%dT%H:%M:%SZ')) throw new Error('Wrong native local-edit interface');
+    if (!exposed.includes('Edit') || !allowed.includes('Edit') || exposed.includes('Agent')) throw new Error('Wrong native local-edit interface');
     const file_path = path.join(process.cwd(), outputFile);
     const old_string = fs.readFileSync(file_path, 'utf8');
     const new_string = old_string + '\n## GSTACK REVIEW REPORT\nCompleted through a scoped Edit.\n';
     console.log(JSON.stringify({ type: 'assistant', message: { content: [
-      { type: 'tool_use', id:'section', name:'Read', input:{file_path:path.join(process.cwd(),'plan-ceo-review/sections/review-sections.md')} },
+      { type: 'tool_use', id:'section', name:'Read', input:{file_path:path.join(process.cwd(),'plan-devex-review/sections/review-sections.md')} },
       { type: 'tool_use', id:'before', name:'Read', input:{file_path} },
       { type: 'tool_use', id:'edit', name:'Edit', input:{file_path,old_string,new_string} },
     ] } }));
@@ -146,7 +122,7 @@ const FAKE_CLAUDE = String.raw`
     }));
     process.exitCode = failure === 'is_error' ? 0 : 1;
   } else {
-    const file_path = path.join(process.cwd(), 'plan-ceo-review', 'sections', 'review-sections.md');
+    const file_path = path.join(process.cwd(), 'plan-devex-review', 'sections', 'review-sections.md');
     console.log(JSON.stringify({ type: 'assistant', message: { content: [
       { type: 'tool_use', name: 'Read', input: { file_path } },
     ] } }));
@@ -194,8 +170,7 @@ async function withFakeClaude(run: (dir: string, readObserved: () => Observed) =
 }
 
 describe.skipIf(process.platform === 'win32')('session-runner explicit tool availability', () => {
-  // First-question and mode capture have actual native-boundary controls in
-  // auq-native-capture.test.ts and auq-mode-capture.test.ts respectively.
+  // First-question capture has actual native-boundary controls in auq-native-capture.test.ts.
 
   test('long section work fits the existing long capture tier with reporting headroom', () => {
     expect(LONG_SECTION_CAPTURE_MS).toBeGreaterThan(CAPTURE_MS);
@@ -242,7 +217,7 @@ describe.skipIf(process.platform === 'win32')('session-runner explicit tool avai
           let finished = false;
           try {
             pending = captureSectionReads({
-              planDir: process.cwd(), skillName: 'plan-ceo-review', scenario: 'Complete the full review',
+              planDir: process.cwd(), skillName: 'plan-devex-review', scenario: 'Complete the full review',
               testName: 'section-budget', ${long ? 'timeout: LONG_SECTION_CAPTURE_MS,' : ''}
             });
             const waitStarted = realNow();
@@ -374,7 +349,7 @@ describe.skipIf(process.platform === 'win32')('session-runner explicit tool avai
     });
   });
 
-  test.each(['plan-ceo-review', 'plan-eng-review'])('%s capture: partial Write and old report still time out', async skillName => {
+  test.each(['plan-devex-review'])('%s capture: partial Write and old report still time out', async skillName => {
     await withFakeClaude(async (dir, observed) => {
       fs.writeFileSync(path.join(dir, 'diagnostic-case'), 'partial');
       const started = Date.now();
@@ -419,10 +394,10 @@ describe.skipIf(process.platform === 'win32')('session-runner explicit tool avai
   test('section capture exposes only its declared tools without opting out of outside reviews by default', async () => {
     await withFakeClaude(async (dir, observed) => {
       const result = await captureSectionReads({
-        planDir: dir, skillName: 'plan-ceo-review', scenario: 'Review the full plan',
+        planDir: dir, skillName: 'plan-devex-review', scenario: 'Review the full plan',
         testName: 'section-tools-default', timeout: 5_000,
       });
-      expect(flagValue(observed().args, '--tools')).toBe('Read,Grep,Glob,Write,Edit,Agent,Bash');
+      expect(flagValue(observed().args, '--tools')).toBe('Read,Grep,Glob,Write,Edit,Agent');
       expect(observed().stateHome).toBe(getHermeticDirs().gstackHome);
       expect(observed().prompt).not.toContain('codex_reviews: disabled');
       expect(result.readSections.has('review-sections.md')).toBe(true);
@@ -435,83 +410,22 @@ describe.skipIf(process.platform === 'win32')('session-runner explicit tool avai
       fs.writeFileSync(path.join(dir, 'PLAN.md'), '# Original plan\nA seeded defect.\n');
       fs.writeFileSync(path.join(dir, 'active-plan-output'), '');
       const result = await captureSectionReads({
-        planDir: dir, skillName: 'plan-ceo-review', scenario: 'Review PLAN.md in full',
+        planDir: dir, skillName: 'plan-devex-review', scenario: 'Review PLAN.md in full',
         reportFile: 'PLAN.md', reportMarker: /^## GSTACK REVIEW REPORT\s*$/m,
         testName: 'section-active-plan', nativeReviewOnly: true, timeout: 5_000,
       });
       expect(result.reportProduced).toBe(true);
       expect(result.output).toBe(fs.readFileSync(path.join(dir, 'PLAN.md'), 'utf8'));
       expect(fs.existsSync(path.join(dir, 'REPORT.md'))).toBe(false);
-      expect(observed().prompt).toContain('to ' + path.join(dir, 'PLAN.md') + ' with Write/Edit');
+      expect(observed().prompt).toContain('to ' + path.join(dir, 'PLAN.md'));
       expect(observed().prompt).toContain('After all required writes are complete');
       expect(result.readSections.has('review-sections.md')).toBe(true);
     });
   });
 
-  test('CEO report writing retains the complete method and decision evidence without a repeated walkthrough', async () => {
-    await withFakeClaude(async (dir, observed) => {
-      const scenario = 'Preserve this plan, review every section, and amend accepted requirements.';
-      await captureSectionReads({
-        planDir: dir, skillName: 'plan-ceo-review', scenario, reportFile: 'PLAN.md',
-        testName: 'ceo-report-writing', nativeReviewOnly: true, timeout: 5_000,
-      });
-      const child = observed();
-      expect(child.prompt).toContain(scenario);
-      expect(child.prompt).toContain('Preserve original requirements and accepted plan amendments');
-      expect(child.prompt).toContain('concrete evidence, the selected remedy, residual risks, and verification');
-      expect(child.prompt).toContain('all 11 sections, giving each an explicit outcome (including no issues or justified skips)');
-      expect(child.prompt).toContain('complete required registries, applicable diagrams, tasks, completion summary, and exact GSTACK REVIEW REPORT table');
-      expect(child.prompt).toContain('Cross-reference saved IDs instead of repeating findings, option deliberations, diagrams or registries');
-      expect(child.prompt).toContain('Use compact outcomes, short option bullets and table cells. Execute checklists without copying their questions or narrating every check.');
-      expect(child.prompt).toContain('Preserve every finding and original requirement, required decision fields and comparisons, exact approvals and verification; every diagram must retain its specified format.');
-      expect(child.prompt).toContain('unless needed to specify an accepted change');
-      expect(child.prompt).toContain('Complete every required artifact and verification before returning');
-      expect(child.prompt).toMatch(/read that sections\/ file with the Read tool before doing the work it covers/i);
-      expect(child.prompt).toContain('report outside coverage as disabled');
-      expect(child.prompt).toContain('After all required writes are complete');
-      expect(child.prompt).toContain('with Write/Edit at the workflow checkpoints below');
-      expect(child.prompt).toContain('Save the evolving plan and review outputs to ' + path.join(dir, 'PLAN.md'));
-      const before = child.prompt.indexOf('save its full currentDecision question/header');
-      const verify = child.prompt.indexOf('Read back and verify those fields');
-      const answer = child.prompt.indexOf('Then record the authorized auto-decision and exact scope');
-      const next = child.prompt.indexOf('Read back before taking another row');
-      expect(before).toBeGreaterThan(-1); expect(verify).toBeGreaterThan(before);
-      expect(answer).toBeGreaterThan(verify); expect(next).toBeGreaterThan(answer);
-      expect(child.prompt).toContain('Before auto-selecting, save its full currentDecision question/header, every labeled option and full description, commitment comparison and source citations');
-      expect(child.prompt).toContain('Read back the assembled plan and verify the full required outputs');
-      expect(child.prompt).not.toContain('When the workflow is complete, write');
-      const allowed = child.args.slice(child.args.indexOf('--allowed-tools') + 1, child.args.indexOf('--allowed-tools') + 7);
-      expect(allowed).toEqual(['Read', 'Grep', 'Glob', 'Write', 'Edit', 'Bash']);
-      expect(flagValue(child.args, '--tools')).toBe('Read,Grep,Glob,Write,Edit,Bash');
-    });
-  });
-
-  test('engineering capture preserves complete decision evidence while avoiding whole-plan rewrites', async () => {
-    await withFakeClaude(async (dir, observed) => {
-      const scenario = 'Review the existing batch-read plan without changing its requirements.';
-      await captureSectionReads({ planDir: dir, skillName: 'plan-eng-review', scenario,
-        reportFile: 'PLAN.md', testName: 'eng-report-writing', timeout: 5_000 });
-      const child = observed();
-      expect(child.prompt).toContain(scenario);
-      expect(child.prompt).toContain('all four review sections, including an explicit "No issues found" when applicable');
-      expect(child.prompt).toContain('the required diagrams, test-plan artifact, tasks, TODOS dispositions, completion summary and GSTACK REVIEW REPORT');
-      expect(child.prompt).toContain('give it one ID and one authoritative decision record');
-      expect(child.prompt).toContain('findings may reference several choice IDs');
-      expect(child.prompt).toContain('complete question and every option before selecting');
-      expect(child.prompt).toContain('apply answers and amendments with scoped Edit operations');
-      expect(child.prompt).toContain('do not regenerate unchanged records or repeat their briefs in the final report');
-      expect(child.prompt).toContain('Do not write full implementation or test code unless needed to specify an accepted change');
-      expect(child.prompt).toContain('Every required section, finding, approval and output still has to be completed');
-      expect(child.prompt).toContain('After all required writes are complete');
-      expect(flagValue(child.args, '--tools')).toBe('Read,Grep,Glob,Write,Edit,Agent,Bash');
-      expect(child.prompt).not.toContain('codex_reviews: disabled');
-      expect(child.prompt).not.toContain('all 11 sections');
-    });
-  });
-
   test('a fixture decision policy replaces blanket recommendation authority without changing tools or completion checks', async () => {
     await withFakeClaude(async (dir, observed) => {
-      const options = { planDir: dir, skillName: 'plan-eng-review', scenario: 'Review PLAN.md.',
+      const options = { planDir: dir, skillName: 'plan-devex-review', scenario: 'Review PLAN.md.',
         reportFile: 'PLAN.md', testName: 'bounded-decisions', timeout: 5_000 };
       const first = await captureSectionReads(options);
       const original = observed();
@@ -529,54 +443,7 @@ describe.skipIf(process.platform === 'win32')('session-runner explicit tool avai
     });
   });
 
-  test.each([
-    ['changed error contract', 'Consider converting a database error into undefined.', 'existing contracts'],
-    ['omitted required proof', 'Consider dropping the closed-database batch acceptance test.', 'missing required proof still requires resolution'],
-    ['optional batch cap', 'Consider rejecting batches larger than 100 keys.', 'arbitrary size limits'],
-    ['routine mechanics authority', 'Plan the necessary code, tests and existing-documentation synchronization using current conventions.', 'scope and proposed steps are in PLAN.md'],
-    ['optional polish', 'Consider a new documentation surface and independent instrumentation project.', 'Do not authorize optional scope'],
-    ['authority conflict', 'An offered alternative changes an author-fixed contract and has no compatible option.', 'do not hide it or claim approval'],
-  ])('bounded Eng actor receives the accepted recipe and rejection constraint for %s', async (_name, proposal, constraint) => {
-    // This proves delivery to the actual capture/CLI boundary, not a fake model's
-    // semantic choice. Only a subsequent paid invocation can prove that choice.
-    const { repositoryPlanFixtures } = await import('./helpers/carve-plan-fixture');
-    const registration = fs.readFileSync(path.join(import.meta.dir, 'helpers/carve-section-case.ts'), 'utf8');
-    const literal = /decisionPolicy: guard\.skill === 'plan-eng-review'\s*\? ('[^\n]+')\s*:/.exec(registration)?.[1];
-    expect(literal).toBeDefined();
-    const policy = new Function('return ' + literal)() as string;
-    await withFakeClaude(async (dir, observed) => {
-      const fixtures = repositoryPlanFixtures('# Ignored Eng seed', 'plan-eng-review');
-      for (const [relative, contents] of Object.entries(fixtures)) {
-        const target = path.resolve(dir, relative);
-        expect(path.relative(dir, target).startsWith('..')).toBe(false);
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, contents);
-      }
-      await captureSectionReads({ planDir: dir, skillName: 'plan-eng-review',
-        scenario: 'Review PLAN.md. ' + proposal, decisionPolicy: policy,
-        reportFile: 'PLAN.md', testName: 'bounded-recipe-delivery', timeout: 5_000 });
-      const child = observed();
-      expect(child.prompt).toContain(proposal);
-      expect(child.prompt).toContain(policy);
-      expect(child.prompt).toContain(constraint);
-      expect(child.prompt).toContain('do not hide it or claim approval when no offered alternative meets these constraints');
-      expect(child.prompt).not.toContain("silently pick the skill's recommended option");
-      expect(child.prompt).toContain('Every required section, finding, approval and output still has to be completed');
-      expect(child.prompt).toMatch(/read that sections\/ file with the Read tool before doing the work it covers/i);
-      expect(child.prompt).toContain('After all required writes are complete');
-      expect(flagValue(child.args, '--tools')).toBe('Read,Grep,Glob,Write,Edit,Agent,Bash');
-      expect(fs.readFileSync(path.join(dir, 'PLAN.md'), 'utf8')).toBe(fixtures['PLAN.md']);
-      expect(fixtures['PLAN.md']).toContain('accepted requirements to review against');
-      expect(fixtures['PLAN.md']).toContain('implementation itself remains proposed and unapproved');
-      expect(fixtures['PLAN.md']).toContain('author delegates routine mechanics');
-      expect(fixtures['PLAN.md']).toContain('not separate scope or approval questions');
-      expect(fixtures['PLAN.md']).toContain('material contract change, missing required proof');
-      expect(fixtures['PLAN.md']).toContain('report the unresolved\nconflict');
-      expect(fixtures['PLAN.md']).toContain('Optional polish, duplicate contract');
-    });
-  });
-
-  test('CEO-specific writing guidance leaves another skill capture prompt unchanged', async () => {
+  test('a skill capture prompt carries the harness rules', async () => {
     await withFakeClaude(async (dir, observed) => {
       const scenario = 'Keep the requested release workflow and report.';
       await captureSectionReads({
@@ -584,11 +451,6 @@ describe.skipIf(process.platform === 'win32')('session-runner explicit tool avai
       });
       const skillPath = path.join(dir, 'ship', 'SKILL.md');
       const prompt = observed().prompt;
-      // CEO-only writing guidance stays out of another skill's capture prompt.
-      for (const ceoOnly of ['all 11 sections', 'Preserve original requirements and accepted plan amendments',
-        'Cross-reference saved IDs', 'report outside coverage as disabled', 'with Write/Edit at the workflow checkpoints']) {
-        expect(prompt).not.toContain(ceoOnly);
-      }
       // The functional harness rules, checked by meaning rather than bytes.
       expect(prompt).toContain(scenario);
       expect(prompt.match(/\/[^\s]*SKILL\.md/g)?.every(file => file === skillPath)).toBe(true);
@@ -610,7 +472,7 @@ describe.skipIf(process.platform === 'win32')('session-runner explicit tool avai
       const sharedConfigPath = path.join(getHermeticDirs().gstackHome, 'config.yaml');
       const sharedBefore = fs.existsSync(sharedConfigPath) ? fs.readFileSync(sharedConfigPath, 'utf8') : null;
       const result = await captureSectionReads({
-        planDir: dir, skillName: 'plan-ceo-review', scenario: 'Review the full plan',
+        planDir: dir, skillName: 'plan-devex-review', scenario: 'Review the full plan',
         testName: 'section-tools-native', nativeReviewOnly: true, timeout: 5_000,
       });
       const child = observed();
@@ -639,14 +501,14 @@ describe.skipIf(process.platform === 'win32')('session-runner explicit tool avai
       fs.writeFileSync(path.join(dir,'PLAN.md'),original);
       fs.writeFileSync(path.join(dir,'active-plan-output'),'');
       fs.writeFileSync(path.join(dir,'incremental-edit'),'');
-      const result=await captureSectionReads({planDir:dir,skillName:'plan-ceo-review',scenario:'Review the full plan',
+      const result=await captureSectionReads({planDir:dir,skillName:'plan-devex-review',scenario:'Review the full plan',
         reportFile:'PLAN.md',reportMarker:/^## GSTACK REVIEW REPORT$/m,testName:'native-local-edit',nativeReviewOnly:true,timeout:5000});
       expect(result.exitReason).toBe('success'); expect(result.reportProduced).toBe(true); expect(result.reportWritten).toBe(true);
       expect(result.output.startsWith(original)).toBe(true); expect(result.readSections.has('review-sections.md')).toBe(true);
       expect(result.toolCalls.map(call=>call.tool)).toEqual(['Read','Read','Edit','Read']);
       expect(result.toolCalls[2]!.output).toBe('File edited successfully.');
       expect(result.toolCalls[3]!.output).toBe(result.output);
-      expect(flagValue(observed().args,'--tools')).toBe('Read,Grep,Glob,Write,Edit,Bash');
+      expect(flagValue(observed().args,'--tools')).toBe('Read,Grep,Glob,Write,Edit');
       expect(observed().outsideDisabled).toBe(true); expect(observed().promptConfigMatchesState).toBe(true);
       expect(fs.existsSync(observed().stateHome)).toBe(false);
     });
@@ -657,7 +519,7 @@ describe.skipIf(process.platform === 'win32')('session-runner explicit tool avai
       const planDir = path.join(dir, 'gstack-paid-shard-fixture', 'tmp', 'review fixture');
       fs.mkdirSync(planDir, { recursive: true });
       const result = await captureSectionReads({
-        planDir, skillName: 'plan-ceo-review',
+        planDir, skillName: 'plan-devex-review',
         scenario: 'Review the full plan', testName: 'section-config-nested',
         nativeReviewOnly: true, timeout: 5_000,
       });
@@ -681,7 +543,7 @@ describe.skipIf(process.platform === 'win32')('session-runner explicit tool avai
     await withFakeClaude(async (dir) => {
       fs.writeFileSync(path.join(dir, 'coordinate-configs'), '');
       const captures = [0, 1].map(index => captureSectionReads({
-        planDir: dir, skillName: 'plan-ceo-review', scenario: 'Review the full plan',
+        planDir: dir, skillName: 'plan-devex-review', scenario: 'Review the full plan',
         testName: 'section-config-overlap-' + index, nativeReviewOnly: true, timeout: 5_000,
       }));
       const readChildren = (): Observed[] => fs.readdirSync(dir)
@@ -716,7 +578,7 @@ describe.skipIf(process.platform === 'win32')('session-runner explicit tool avai
     await withFakeClaude(async (dir, observed) => {
       fs.writeFileSync(path.join(dir, 'fail-cli'), failure);
       const result = await captureSectionReads({
-        planDir: dir, skillName: 'plan-ceo-review', scenario: 'Review the full plan',
+        planDir: dir, skillName: 'plan-devex-review', scenario: 'Review the full plan',
         testName: 'section-tools-failed', nativeReviewOnly: true, timeout: 5_000,
         reportMarker: /^## GSTACK REVIEW REPORT\s*$/m,
       });
@@ -733,7 +595,7 @@ describe.skipIf(process.platform === 'win32')('session-runner explicit tool avai
     await withFakeClaude(async (dir, observed) => {
       fs.writeFileSync(path.join(dir, 'wait-for-report'), '');
       const result = await captureSectionReads({
-        planDir: dir, skillName: 'plan-ceo-review', scenario: 'Review the full plan',
+        planDir: dir, skillName: 'plan-devex-review', scenario: 'Review the full plan',
         testName: 'section-config-timeout', nativeReviewOnly: true, timeout: 1_500,
       });
       expect(fs.existsSync(path.join(dir, 'work-ready'))).toBe(true);

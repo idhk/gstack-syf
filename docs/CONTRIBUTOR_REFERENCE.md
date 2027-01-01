@@ -1,9 +1,8 @@
 # Contributor reference
 
-Contributor-only detail moved verbatim from CLAUDE.md, which Claude Code
-loads into every session and caps at 40,000 characters (#2096,
-`test/claude-md-size.test.ts`). CLAUDE.md keeps a one-line pointer to each
-section here.
+Detail for people who change gstack. `AGENTS.md` holds only what every session
+needs (`test/claude-md-size.test.ts` keeps it and `CLAUDE.md` short), so look here
+when you touch one of these parts.
 
 ## Skill size budgets
 
@@ -12,7 +11,7 @@ This is a "watch for feature bloat" guardrail, not a hard gate. Modern flagship
 models have 200K-1M context windows, so 40K is 4-20% of window, and prompt caching
 makes the marginal cost of larger skills small. The ceiling exists to catch runaway
 preamble/resolver growth, not to force compression on carefully-tuned big skills
-(`ship`, `plan-ceo-review`, `office-hours` legitimately pack 25-35K tokens of
+(`ship` legitimately packs 25-35K tokens of
 behavior). If you blow past 40K, the right fix is usually: (1) look at WHAT grew,
 (2) if one resolver added 10K+ in a single PR, question whether it belongs inline
 or as a reference doc, (3) only compress carefully-tuned prose as a last resort —
@@ -69,12 +68,12 @@ model: forensic observability of ATTEMPTED egress, not an exfiltration control.
 ## Skill linking and ownership
 
 **Prefix setting:** Setup creates real directories (not symlinks) at the top level
-with a SKILL.md symlink inside (e.g., `qa/SKILL.md -> gstack/qa/SKILL.md`), plus
+with a SKILL.md symlink inside (e.g., `review/SKILL.md -> gstack/review/SKILL.md`), plus
 links to each skill's runtime assets (sections/, templates, checklists — everything
 except SKILL.md, tests, build output, and `.tmpl` sources). Alias skills
 (`_gstack-command`, `connect-chrome`) install as rewritten copies, never symlinks.
 This ensures Claude discovers them as top-level skills, not nested under `gstack/`.
-Names are either short (`qa`) or namespaced (`gstack-qa`), controlled by
+Names are either short (`review`) or namespaced (`gstack-review`), controlled by
 `skill_prefix` in `~/.gstack/config.yaml`. Pass `--no-prefix` or `--prefix` to
 skip the interactive prompt.
 
@@ -130,10 +129,19 @@ determined leaker (a CHANGELOG line that does would fail a hostile screenshotter
   shapes (Stripe `pk_live_`, Google `AIza`, JWT, env `*_KEY=`) sit at MEDIUM.
 - **CLI:** `bin/gstack-redact` (exit 0 clean / 2 MEDIUM / 3 HIGH; `--json`,
   `--auto-redact`, `--repo-visibility`, `--from-file`). `bin/gstack-redact-prepush`
-  is the opt-in git hook.
-- **Skill docs are generated** from `scripts/resolvers/redact-doc.ts`
-  (`{{REDACT_INVOCATION_BLOCK:<sink>}}`) so /spec,
-  /gstack-ship, /document-release, /document-generate never drift from the engine.
+  is the opt-in git hook. It reads the pushed diff and every commit the remote
+  doesn't have yet, so a key that was added and then deleted still blocks
+  (`lib/commit-additions.ts`), and so does one whose name or `BEGIN` line another
+  commit adds (`lib/split-keys.ts`); pregate's `secrets` check does the same. It and
+  `gstack-ship-release push` also scan the
+  messages of the commits being pushed (`lib/commit-message-scan.ts`): a
+  credential, HIGH or MEDIUM, refuses, and other private data warns. A named
+  value refuses wherever `=` assigns it on a line (`Rotate DB_PASSWORD=<value>`).
+  Without a digit in it, it also refuses alone after a password's or secret's
+  name. Anywhere else, such as `auth: centralize logic` or a `password: <word>`
+  subject, it only warns, because it can't be told from an ordinary sentence.
+  The first push that gets through a hook an earlier release installed replaces
+  it and keeps the old one as `pre-push.earlier`.
 - **Scan-at-sink:** always scan the EXACT bytes that will be sent — write to a
   temp file, scan that file, pass the SAME file to `gh`/`git`. Never scan a string
   then re-render (that reopens a scan-vs-send gap).
@@ -151,8 +159,6 @@ determined leaker (a CHANGELOG line that does would fail a hostile screenshotter
 - **Committed allowlist:** `.gstack-redact-allowlist` at the root of the pushed commit lists
   exact matched spans reviewed as benign; the pre-push hook suppresses only a
   finding whose span equals an entry and lists every suppression on each push.
-- **Audit:** the /spec semantic pass appends a content-free record (categories +
-  body sha256, no spec text) to `~/.gstack/security/semantic-reviews.jsonl` (0600).
 
 ## Checking out PRs from garrytan-agents
 
@@ -211,5 +217,4 @@ but removing the worktree removes them too, so read the `ignored:<n>` count
 before you do. A squash-merged branch is never an ancestor of the base, so read
 `MERGED` together with `PR`. The audit only reads, apart from a best-effort fetch
 of the base ref that `--no-fetch` skips; removing a worktree
-(`git worktree remove <path>`) stays your call after the table. `/landing-report` points at it when the sibling table shows
-stale worktrees.
+(`git worktree remove <path>`) stays your call after the table.

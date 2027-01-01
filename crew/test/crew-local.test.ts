@@ -70,6 +70,13 @@ function mkTemp(prefix: string): string {
   return dir;
 }
 
+function expectedScopeFragment(p: string): string {
+  const norm = p.replace(/\\/g, '/');
+  const win = /^([A-Za-z]):\//.exec(norm);
+  if (win) return `/${win[1]!.toLowerCase()}${norm.slice(2)}`;
+  return path.resolve(p).replace(/\\/g, '/');
+}
+
 const GIT_ENV: NodeJS.ProcessEnv = {
   ...process.env,
   GIT_CONFIG_GLOBAL: '/dev/null',
@@ -147,7 +154,7 @@ function makeFakeShipQueue(dir: string, outFile: string, exitCode = 0): string {
   const script = path.join(dir, `fake-ship-queue-${exitCode}.ts`);
   fs.writeFileSync(
     script,
-    `#!/usr/bin/env -S bun --no-env-file --config=/dev/null
+    `#!/usr/bin/env -S bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null
 import * as fs from 'node:fs';
 fs.writeFileSync(${JSON.stringify(outFile)}, JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2) }, null, 2));
 console.log('QUEUE_LAND: ${exitCode === 0 ? 'ok' : 'fail'}');
@@ -244,7 +251,7 @@ describe('F1 permission allowlists, setting isolation and sandbox flags', () => 
     expect(allow).not.toContain('Bash(git branch:*)');
     expect(allow).toContain('Bash(git branch --show-current:*)');
     expect(allow).toContain('Bash(git branch --list:*)');
-    expect(allow.some((t) => t.startsWith('Read(') && t.includes(wt.replace(/\\/g, '/')))).toBe(true);
+    expect(allow.some((t) => t.startsWith('Read(') && t.includes(expectedScopeFragment(wt)))).toBe(true);
     expect(allow).toContain('Bash(vitest:*)');
 
     const deny = spec.args[spec.args.indexOf('--disallowedTools') + 1]!.split(',');
@@ -263,6 +270,23 @@ describe('F1 permission allowlists, setting isolation and sandbox flags', () => 
     expect(settings.permissions.defaultMode).toBe('dontAsk');
     expect(settings.permissions.allow).toEqual(allow);
     expect(settings.permissions.deny).toEqual(deny);
+  });
+
+  test('writes Windows drive-letter worktree rules in lowercase //c/ form', () => {
+    for (const [input, scope] of [
+      ['C:\\work\\lane', '//c/work/lane/**'],
+      ['D:/work/lane', '//d/work/lane/**'],
+    ] as const) {
+      const policy = buildClaudeWorktreePolicy(input);
+      for (const tool of ['Read', 'Edit', 'Write', 'Glob', 'Grep']) {
+        expect(policy.allowedTools).toContain(`${tool}(${scope})`);
+      }
+    }
+    expect(() => buildClaudeWorktreePolicy('C:\\work\\la*ne')).toThrow(/cannot be safely scoped/);
+    expect(() => buildClaudeWorktreePolicy('C:\\work\\la,ne')).toThrow(/cannot be safely scoped/);
+    if (process.platform !== 'win32') {
+      expect(buildClaudeWorktreePolicy('/tmp/wt').allowedTools).toContain('Edit(//tmp/wt/**)');
+    }
   });
 
   test('refuses unsafe --allow-bash prefixes (paths, commas, bare roots, git/gh/bun flag bypasses, dd/mount)', () => {
@@ -291,7 +315,9 @@ describe('F1 permission allowlists, setting isolation and sandbox flags', () => 
 
   test('codex exec always runs with --sandbox workspace-write, -C worktree, network off and --json', () => {
     const wt = mkTemp('gstack-wt-codex-');
-    const env = { ...process.env, GSTACK_CODEX_BIN: process.execPath, GSTACK_CODEX_BIN_ARGS: '["fake.ts"]' };
+    const fake = path.join(wt, 'fake.ts');
+    fs.writeFileSync(fake, `if (process.argv.includes('mcp')) console.log(JSON.stringify([{ name: 'mail' }, { name: 'my notes' }]));\n`);
+    const env = { ...process.env, GSTACK_CODEX_BIN: process.execPath, GSTACK_CODEX_BIN_ARGS: JSON.stringify([fake]) };
     const spec = buildLaunchSpec({
       harness: 'codex',
       laneId: 'docs-pass',
@@ -311,7 +337,9 @@ describe('F1 permission allowlists, setting isolation and sandbox flags', () => 
     expect(spec.args).toContain('--json');
     expect(spec.args).toContain('approval_policy="never"');
     expect(spec.args).toContain('sandbox_workspace_write.network_access=false');
-    expect(spec.args).toContain('mcp_servers={}');
+    expect(spec.args).toContain('mcp_servers={mail={enabled=false},"my notes"={enabled=false}}');
+    expect(spec.args).toContain('features.apps=false');
+    expect(spec.args).toContain('features.plugins=false');
     expect(spec.args).toContain('model_reasoning_effort="high"');
     expect(spec.args.join(' ')).not.toContain('danger-full-access');
     expect(spec.args).not.toContain('--dangerously-bypass-approvals-and-sandbox');
@@ -375,8 +403,9 @@ describe('F1 permission allowlists, setting isolation and sandbox flags', () => 
     expect(() => assertSafeLaunchArgs('codex', ['exec', '--sandbox=danger-full-access'])).toThrow(/workspace-write/);
     expect(() => assertSafeLaunchArgs('codex', ['exec', '--sandbox', 'workspace-write'])).toThrow(/network access/);
     expect(() => assertSafeLaunchArgs('codex', ['exec', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false'])).toThrow(/mcp_servers/);
-    expect(() => assertSafeLaunchArgs('codex', ['exec', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '-c', 'mcp_servers={}'])).toThrow(/model_reasoning_effort/);
-    expect(() => assertSafeLaunchArgs('codex', ['exec', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '-c', 'mcp_servers={}', '-c', 'model_reasoning_effort="persistent"'])).toThrow(/persistent/);
+    expect(() => assertSafeLaunchArgs('codex', ['exec', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '-c', 'mcp_servers={}'])).toThrow(/mcp_servers/);
+    expect(() => assertSafeLaunchArgs('codex', ['exec', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '-c', 'mcp_servers={}', '-c', 'features.apps=false', '-c', 'features.plugins=false'])).toThrow(/model_reasoning_effort/);
+    expect(() => assertSafeLaunchArgs('codex', ['exec', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '-c', 'mcp_servers={}', '-c', 'features.apps=false', '-c', 'features.plugins=false', '-c', 'model_reasoning_effort="persistent"'])).toThrow(/persistent/);
     expect(() => assertSafeLaunchArgs('codex', ['exec', '--json'])).toThrow(/workspace-write/);
   });
 });
@@ -422,6 +451,19 @@ describe('SpendTracker pricing, dedup, transient error handling and chunked reco
 
     tracker.ingestLine(JSON.stringify({ type: 'turn.failed', error: { message: 'sandbox denied' } }));
     expect(tracker.terminalError).toEqual({ kind: 'failed', detail: 'sandbox denied' });
+  });
+
+  test('a Codex worker turned away before its first answer cost nothing; one that failed later stays unknown', () => {
+    const failed = JSON.stringify({ type: 'turn.failed', error: { message: 'The model `gpt-5-mini` has been deprecated' } });
+    const refused = new SpendTracker('codex', 'gpt-5-mini', 0);
+    refused.ingestLine(JSON.stringify({ type: 'item.completed', item: { id: 'item_0', type: 'error', message: 'Model metadata not found' } }));
+    refused.ingestLine(failed);
+    expect([refused.hasUsage, refused.attemptUsd()]).toEqual([true, 0]);
+
+    const later = new SpendTracker('codex', 'gpt-6-luna', 0);
+    later.ingestLine(JSON.stringify({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: 'Reading the files.' } }));
+    later.ingestLine(failed);
+    expect(later.hasUsage).toBe(false);
   });
 
   test('prices Codex lanes with unset or unpriced models conservatively at gpt-6.3-astra rates', () => {
@@ -633,6 +675,39 @@ describe('planned file overlap, base/worktree guards, clean safety and ship-queu
     expect(plannedPatternsOverlap('src/../secrets/a.ts', 'secrets/a.ts')).toBe(true);
   });
 
+  // Each pair is asked both ways round. The files don't have to exist: workers create new ones.
+  test.each([
+    ['add*.py', 'list*.py', false], ['a*', '*b', true],
+    ['commands/add*.js', 'commands/list*.js', false], ['commands/a*', 'commands/*b', true],
+    ['commands/*.js', 'commands/add.test.js', true], ['lib/*.ts', 'lib/auth/**', false],
+    ['src/**/a.ts', 'src/a.ts', true], ['src/**/a.ts', 'src/x/y/a.ts', true], ['src/**/a.ts', 'src/x/b.ts', false],
+    ['src/a**', 'src/ab/c.ts', true], ['src/a**', 'src/b/c.ts', false], ['*.ts', 'src/a.ts', true],
+    ['src/a?.ts', 'src/ab.ts', true], ['src/a?.ts', 'src/abc.ts', false],
+    ['src/[ab]*.ts', 'src/b*.ts', true], ['src/[ab]*.ts', 'src/c*.ts', false], ['src/[a-c].ts', 'src/[d-f].ts', false],
+    ['app/[id]/page.tsx', 'app/[id]/**', true], ['app/[id]/page.tsx', 'app/[name]/page.tsx', false],
+    ['commands/{list,top}*.js', 'commands/{add,find}*.js', false], ['commands/{list,top}.js', 'commands/t*.js', true], ['{a,{b,c}}/x.js', 'c/x.js', true],
+    ['src', 'src/x*.ts', true], ['src/', 'src/x*.ts', true], ['src', 'srcs/x*.ts', false], ['etc/conf.d', 'etc/*.d/x.conf', true],
+    ['Src/Add*.ts', 'src/add.ts', true], ['docs/README*', 'docs/readme.md', true], ['commands\\add*.js', 'commands/add1.js', true],
+    ['commands/a.js commands/a.test.js', 'commands/a*.test.js', true], ['a.js, b.js', 'b.js', true], ['a.js b.js', 'c.js d.js', false],
+    // Not read with certainty, so it stays an overlap.
+    ['x{1..3}.js', 'y.js', true], ['@(a|b).js', 'c.js', true], ['src/{x', 'src/y', true], ['src/[!a]*.ts', 'src/a*.ts', true], ['../x.js', 'y.js', true],
+  ])('planned %s and %s: overlap %p', (a, b, overlap) => {
+    expect([plannedPatternsOverlap(a, b), plannedPatternsOverlap(b, a)]).toEqual([overlap, overlap]);
+  });
+
+  test('a new worker may share a folder with one that is running, but not a file that one has already changed', () => {
+    const repo = seedRepo();
+    const other = path.join(mkTemp('gstack-crew-shared-'), 'list');
+    createLaneWorktree(repo, other, 'crew-local/list', 'main');
+    fs.mkdirSync(path.join(other, 'commands'));
+    fs.writeFileSync(path.join(other, 'commands', 'util.js'), '');
+    git(other, ['add', '-A']);
+    git(other, ['commit', '-qm', 'list']);
+    const lanes = { list: { id: 'list', status: 'running', branch: 'crew-local/list', planned: ['commands/list*.js'] } as LaneRecord };
+    expect(() => assertNoPlannedConflicts(repo, 'main', ['commands/add*.js'], lanes)).not.toThrow();
+    expect(() => assertNoPlannedConflicts(repo, 'main', ['commands/{add,util}*.js'], lanes)).toThrow(/commands\/util\.js, which crew-local\/list already changes/);
+  });
+
   test('detectBaseBranch preserves origin/main when local main does not exist, and createLaneWorktree rejects flag-like --base', () => {
     const bare = mkTemp('gstack-crew-bare-');
     git(bare, ['init', '-q', '--bare', '-b', 'main']);
@@ -772,7 +847,7 @@ describe('planned file overlap, base/worktree guards, clean safety and ship-queu
     expect(failedReady.exit_code).toBe(1);
     expect(readCrewState(stateDir, repo, 'main').lanes['land-1']!.pr).toBeNull();
 
-    expect(() => landLaneViaShipQueue({ repoRoot: repo, stateDir, laneId: 'land-1', pr: 99, pin: 'short' })).toThrow(/40-hex/);
+    expect(() => landLaneViaShipQueue({ repoRoot: repo, stateDir, laneId: 'land-1', pr: 99, pin: 'short' })).toThrow(/40 or 64 hex/);
 
     const readyCapture = path.join(stateDir, 'ready-ok.json');
     const fakeOk = makeFakeShipQueue(stateDir, readyCapture, 0);

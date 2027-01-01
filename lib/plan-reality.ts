@@ -156,8 +156,8 @@ export function parseScopes(csv: string | undefined): { scopes: RealityScope[]; 
   return { scopes, unknown };
 }
 
-/** `path:line` or `path:line-line` (the path has a letter, may start with a dot, no spaces), or a 7–40 hex sha with a hex letter, or digits-only after `commit ` or in backticks. */
-export const RECEIPT_RE = /(?:(?<![\w./-])\.?[A-Za-z~$][\w./~$@-]*:\d+(?:-\d+)?)|(?<![0-9a-f])(?=[0-9]*[a-f])[0-9a-f]{7,40}(?![0-9a-f])|\bcommit [0-9]{7,40}\b|`[0-9]{7,40}`/;
+/** `path:line` or `path:line-line` (the path has a letter, may start with a dot, no spaces), or a 7–40 hex sha with a hex letter, or 64 hex after `commit ` (a bare 64 is a file checksum), or digits-only after `commit ` or in backticks. */
+export const RECEIPT_RE = /(?:(?<![\w./-])\.?[A-Za-z~$][\w./~$@-]*:\d+(?:-\d+)?(?!\w))|(?<![0-9a-f])(?=[0-9]*[a-f])[0-9a-f]{7,40}(?![0-9a-f])|(?<![\w-])[Cc]ommit `?[0-9a-f]{64}(?![0-9a-f])|(?<![\w-])[Cc]ommit [0-9]{7,40}\b|`[0-9]{7,40}`/;
 export const REALITY_LINE_RE = /^\s*(?:[-*>|]\s*)?`?REALITY:\s+(?<id>[a-z][a-z0-9-]*)\s+(?<status>pass|finding|n\/a)\b(?<rest>.*)$/;
 
 export interface RealityLine { id: string; status: RealityStatus; rest: string; receipt: string | null; line: number; metrics: Record<string, string> }
@@ -293,7 +293,7 @@ export function checkRealityRows(reviewText: string, o: CheckOptions): RealityCh
 }
 
 /** Bumped whenever checkPlanReality's rules change, so a cached verdict keyed on the plan hash is recomputed. */
-export const PLAN_REALITY_CHECKER = 'plan-reality/3';
+export const PLAN_REALITY_CHECKER = 'plan-reality/4';
 export interface PlanRealityCheck { checker: string; unreceipted_numbers: string[]; unquoted: string[]; numberLines: string[]; verdict: RealityVerdict; line: string }
 
 /**
@@ -349,10 +349,4 @@ export const REALITY_LINE_SHAPE = 'REALITY: <row> pass|finding|n/a <summary> <fi
 /** The operative rows as the bin prints them (`deep` adds each row's incident). */
 export function renderRows(rows: readonly RealityRow[], o: { deep: boolean }): string {
   return rows.map(r => `- ${r.id} (tier ${r.tier}${r.scope === 'always' ? '' : `, scope ${r.scope}`}): ${r.check}${o.deep ? `\n  Incident: ${r.incident}` : ''}`).join('\n');
-}
-
-/** The deep-section table: why each row exists. The check itself is what `rows` prints. */
-export function renderIncidentTable(rows: readonly RealityRow[]): string {
-  const head = '| Row | Tier | Scope | Incident that earned it |\n|---|---|---|---|';
-  return [head, ...rows.map(r => `| \`${r.id}\` | ${r.tier} | ${r.scope} | ${r.incident.replace(/\|/g, '\\|')} |`)].join('\n');
 }

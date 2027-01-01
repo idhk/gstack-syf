@@ -10,7 +10,7 @@ import * as path from 'node:path';
 import { EXIT } from '../../lib/headless-artifacts';
 import { cleanup } from '../../test/helpers/restamp-fixture';
 import {
-  GREEN_GATE, RED_GATE, TRAIN_POLICY, fragmentPr, line, nonceOf, openPr, queue, readyReceipt, shippedBody, trainFixture, trainJson, wrapLand as wrap, type TrainFixture,
+  GREEN_GATE, RED_GATE, TRAIN_POLICY, fragmentPr, line, nonceOf, openPr, queue, readyReceipt, trainFixture, trainJson, wrapLand as wrap, type TrainFixture,
 } from '../../test/helpers/ship-queue-train-fixture';
 
 const POLICY = { ...TRAIN_POLICY, release_tool: null, release_outputs: [], changelog_fragments: { dir: 'changelog.d' }, min_gstack_version: '1.91.336.0' };
@@ -198,6 +198,17 @@ describe('stamped trains: build and land', () => {
     expect(fx.read().prs['1']).not.toMatchObject({ state: 'MERGED' });
   }, 300_000);
 
+  test('every check skipped on the stamp commit holds the merge and says so', () => {
+    const { fx, nonce } = stampedTrain();
+    expect(queue(fx, ['train', 'verdict', '--train', nonce]).status).toBe(EXIT.ok);
+    const stamp = /^PUSHED: ([0-9a-f]{40})/m.exec(land(fx, nonce, '1').out)![1]!;
+    const skipped = [{ id: 1, name: 'free-tests', status: 'completed', conclusion: 'skipped', completed_at: '2026-10-29T00:00:00Z' }];
+    fx.write(d => { d.ci[stamp] = skipped; });
+    const held = land(fx, nonce, '1');
+    expect(held.err).toMatch(new RegExp(`every check on ${stamp.slice(0, 12)} was skipped, so nothing shows a test passed there.*\\(QUEUE_NOT_READY\\)`));
+    expect(fx.read().prs['1']).not.toMatchObject({ state: 'MERGED' });
+  }, 300_000);
+
   test('a PR retargeted off the train base refuses before any push', () => {
     const { fx, h1, nonce } = stampedTrain();
     expect(queue(fx, ['train', 'verdict', '--train', nonce]).status).toBe(EXIT.ok);
@@ -213,16 +224,6 @@ describe('stamped trains: build and land', () => {
     const dry = queue(fx, ['train', 'bisect', '--train', nonce, '--spend-cap', '5', '--dry-run']);
     expect(dry.err).not.toContain('QUEUE_TRAIN_PREFIX_INVALID');
     expect(dry.out).toContain('BISECT: cases c1 prefixes T0,T1,T2 need results');
-  }, 180_000);
-
-  test('the receipt check is the depth-checked one train build uses: a receipt whose writer records depth but which records none refuses, nothing pushed', () => {
-    const { fx, h1, nonce } = stampedTrain();
-    expect(queue(fx, ['train', 'verdict', '--train', nonce]).status).toBe(EXIT.ok);
-    fx.write(d => { (d.prs['1'] as any).body = shippedBody('1', h1, { gstack_version: '1.91.307.0' }); });
-    const r = land(fx, nonce, '1');
-    expect(r.err).toContain('(QUEUE_RECEIPT_DEPTH_RAISED)');
-    expect(r.out).toMatch(/^REVIEW_DEPTH: receipt=none required=/m);
-    expect(fx.repo.git('--git-dir', fx.repo.origin, 'rev-parse', 'refs/heads/pr-1')).toBe(h1);
   }, 180_000);
 
   test('a plain train refuses train land and keeps the slot-stamp path', () => {

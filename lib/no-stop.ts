@@ -1,18 +1,17 @@
 /**
  * The four no-stop defaults (GSTA-258 plan K1, docs/review-policy.md#no-stop): routine stops /ship and
- * /autoplan record in the receipt's `no_stop` field and go on past instead of waiting for a Captain.
+ * /autoplan record and go on past instead of waiting for a Captain.
  * Each class has one deterministic test here; anything that fails it, and any stop outside the four,
  * still stops for the owner.
  *
- * - scoped-fix-check: removed with fix-check grants (GST-3562 part 4); refused, so a convergence or fixed2 cap stop goes to the lane's
+ * - scoped-fix-check: removed with fix-check grants (GST-3562 part 4); refused, so a review stop goes to the lane's
  *   Captain. The class stays in NO_STOP_CLASSES so receipts written before still validate.
  * - test-timeout-fix: a fix whose every changed line, all in test files, only raises a timeout value.
  * - pregate-flake-rerun: one rerun of a failed pregate case at the same tree (CREW rule 16). One per branch.
  * - autoplan-regate: a later autoplan gate revision whose plan-file edit only adds ELI5 lines that name no
  *   number, spend, cap, arm or verdict (lib/autoplan-carry.ts asks notEli5Only before it carries).
  *
- * The ledger is a JSON array of {class, reason, evidence} under the checkout's git dir, one file per
- * branch, so `gstack-ship-receipt write --no-stop @<ledger>` takes it as it stands.
+ * The ledger is a JSON array of {class, reason, evidence} under the checkout's git dir, one file per branch.
  */
 import { spawnSync } from './spawn-sync';
 import * as fs from 'node:fs';
@@ -115,7 +114,7 @@ export function checkNoStop(i: NoStopInput): NoStopVerdict {
   const cls = i.cls as NoStopClass;
   if (!i.reason.trim() || !i.evidence.trim()) return { ok: false, reason: 'a no-stop record needs a reason and evidence that resolves (run id, commit or file)' };
   const record = { class: cls, reason: i.reason.trim(), evidence: i.evidence.trim() };
-  if (cls === 'scoped-fix-check') return { ok: false, reason: "scoped-fix-check was removed with fix-check grants (GST-3562 part 4): a convergence or fixed2 cap stop goes to the lane's Captain, who ships it with notes or parks it" };
+  if (cls === 'scoped-fix-check') return { ok: false, reason: "scoped-fix-check was removed with fix-check grants (GST-3562 part 4): a review stop goes to the lane's Captain, who ships it with notes or parks it" };
   if (cls === 'pregate-flake-rerun' && i.prior.some(r => r.class === cls)) return { ok: false, reason: `one ${cls} per branch is recorded already; a second goes to the owner` };
   if (cls === 'pregate-flake-rerun') return { ok: true, record, detail: 'one rerun at the same tree (rule 16): green is flaky, red again is real' };
   if (cls === 'autoplan-regate') return { ok: false, reason: 'gstack-autoplan decides re-gates at the gate (lib/autoplan-carry.ts), never by hand' };

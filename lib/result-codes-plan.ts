@@ -1,6 +1,6 @@
 /**
  * Result codes for the plan reviews' fact checks and task lists: the REALITY:
- * receipt check (gstack-plan-reality), the office-hours reviewer's --help probe
+ * receipt check (gstack-plan-reality)
  * and gstack-tasks. Kept beside lib/result-codes.ts, which spreads this table
  * into RESULT_CODES; the same rules apply: one stable docs/troubleshooting.md
  * anchor, a summary and a fix clause each.
@@ -8,10 +8,10 @@
 import type { ResultCode } from './result-codes';
 
 export const PLAN_RESULT_CODES = {
-  OFFICE_HOURS_PROBE_REFUSED: {
-    anchor: 'office-hours-probe-refused', doc: 'crew/docs/troubleshooting.md',
-    summary: 'the office-hours spec reviewer asked to run `--help` for a command outside the probe allowlist',
-    fix: 'leave the claim unverified and check it from source (Read or Grep in the repository); only gstack bins and the listed read-only CLIs on PATH, outside the repository, can be probed',
+  PLAN_DISCLOSURES_MISSING: {
+    anchor: 'plan-disclosures-missing', doc: 'crew/docs/troubleshooting.md',
+    summary: "the plan does not say what the owner must see before approving: Alternatives, Trade-offs, What can't be undone, What's still uncertain",
+    fix: 'write the section the error names in the plan, then run the same command again',
   },
   TASKS_SUPERSEDE_REFUSED: {
     anchor: 'tasks-supersede-refused', doc: 'crew/docs/troubleshooting.md',

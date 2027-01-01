@@ -62,10 +62,9 @@ T+500ms   terminal-agent.ts boots
             └── Probes claude → writes claude-available.json
 
 T+1-3s    Extension loads, sidebar opens
-            ├── background.js: GET /health (liveness only — no token) then
-            │   POST /extension-token → AUTH_TOKEN. The server releases the
-            │   token only to Origin chrome-extension://<pinned id>; the
-            │   manifest "key" pins the ID (browse/scripts/extension-id.ts)
+            ├── The daemon writes { port, token } into the session storage of
+            │   the extension's service worker (BrowserManager.connectExtension)
+            ├── background.js: reads it, then polls GET /health (liveness only)
             ├── sidepanel-terminal.js: setState(IDLE), shows "Starting Claude Code..."
             └── tryAutoConnect() polls until window.gstackServerPort + token are set
 
@@ -110,7 +109,7 @@ The protocol-token path is what the browser actually uses.
 
 | Token | Lives in | Used for | Lifetime |
 |-------|----------|----------|----------|
-| `AUTH_TOKEN` | `<stateDir>/browse.json`; in-memory in server.ts; extension memory via pinned-origin `POST /extension-token` (never `GET /health`) | `/pty-session` POST (mint cookie + token) | server lifetime |
+| `AUTH_TOKEN` | `<stateDir>/browse.json`; in-memory in server.ts; the extension's session storage, written by the daemon (no route returns it) | `/pty-session` POST (mint cookie + token) | server lifetime |
 | `gstack-pty.<...>` (Sec-WebSocket-Protocol) | Browser memory only; agent `validTokens` Set | `/ws` upgrade auth | 30 min, auto-revoked on WS close |
 | `INTERNAL_TOKEN` | `<stateDir>/terminal-internal-token`; in agent memory | server → agent loopback `/internal/grant` | agent lifetime |
 
@@ -164,12 +163,13 @@ of the Terminal pane:
 
 | Button | Behavior |
 |--------|----------|
-| 🧹 Cleanup | `window.gstackInjectToTerminal(prompt)` — pipes a "remove ads/banners" instruction into the live PTY. claude in the terminal sees it and acts. |
+| 🧹 Cleanup | `window.gstackInjectToTerminal(prompt)` — puts a "remove ads/banners" instruction into claude's prompt in the live PTY; it runs when the person presses Enter. |
 | 📸 Screenshot | `POST /command screenshot` — direct browse-server call, no PTY involvement. |
 | 🍪 Cookies | Navigates to the `/cookie-picker` page. |
 
-The Inspector's "Send to Code" button uses the same `gstackInjectToTerminal`
-path to forward CSS inspector data into claude.
+The Inspector's "Send to Code" button shows the CSS inspector data first and
+forwards it into claude only if the person presses Send
+(`window.gstackSendPageText`).
 
 ## Debug surfaces (Activity / Refs / Inspector)
 

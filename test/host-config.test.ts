@@ -230,7 +230,7 @@ describe('validateHostConfig', () => {
 
   test('valid suppressedResolvers pass when resolver names provided', () => {
     const c = makeValid();
-    c.suppressedResolvers = ['DESIGN_OUTSIDE_VOICES', 'REVIEW_ARMY'];
+    c.suppressedResolvers = ['DESIGN_OUTSIDE_VOICES', 'REVIEW_READS'];
     expect(validateHostConfig(c, RESOLVER_NAMES)).toEqual([]);
   });
 
@@ -398,7 +398,7 @@ describe('host-config-export.ts CLI', () => {
     const lines = stdout.split('\n');
     expect(lines).toContain('bin');
     expect(lines).toContain('ETHOS.md');
-    expect(lines).toContain('review/checklist.md');
+    expect(lines).toContain('review/greptile-triage.md');
   });
 
   test('opencode symlinks returns nested runtime assets', () => {
@@ -408,12 +408,8 @@ describe('host-config-export.ts CLI', () => {
     expect(lines).toContain('bin');
     expect(lines).toContain('browse/dist');
     expect(lines).toContain('browse/bin');
-    expect(lines).toContain('review/design-checklist.md');
     expect(lines).toContain('review/greptile-triage.md');
     expect(lines).toContain('review/specialists');
-    expect(lines).toContain('qa/templates');
-    expect(lines).toContain('qa/references');
-    expect(lines).toContain('plan-devex-review/dx-hall-of-fame.md');
   });
 
   test('symlinks with missing host exits 1', () => {
@@ -502,7 +498,7 @@ describe('golden-file regression', () => {
     expect(current).toBe(golden);
   });
 
-  test('Codex render names no Claude-only subagent call, and /ship starts its audits with spawn_agent and wait_agent (#4476)', () => {
+  test('Codex render names no Claude-only subagent call (#4476)', () => {
     const root = path.join(GOLDEN_OUT, '.agents', 'skills');
     const claudeOnly = /subagent_type|run_in_background|TaskStop|task-notification|\bAgent tool\b/;
     const offenders: string[] = [];
@@ -519,12 +515,6 @@ describe('golden-file regression', () => {
     };
     walk(root);
     expect(offenders).toEqual([]);
-
-    const coverage = fs.readFileSync(path.join(root, 'gstack-ship', 'sections', 'test-coverage.md'), 'utf-8');
-    expect(coverage).toContain('`spawn_agent`');
-    expect(coverage).toContain('`wait_agent`');
-    expect(coverage).toContain('Wait for its LAST-line JSON before applying the coverage gate.');
-    expect(fs.readFileSync(path.join(ROOT, 'ship', 'sections', 'test-coverage.md'), 'utf-8')).toContain('`run_in_background: false`');
   });
 
   test('every Codex subagent start passes fork_turns: "none", so reviewers start without the parent conversation (GST-3091)', () => {
@@ -552,7 +542,7 @@ describe('golden-file regression', () => {
     };
     walk(root);
     expect(offenders).toEqual([]);
-    for (const skill of ['gstack-design-review/sections/outside-voices.md', 'gstack-plan-design-review/SKILL.md', 'gstack-autoplan/sections/ceo-phase.md', 'gstack-context-restore/SKILL.md']) {
+    for (const skill of ['gstack-plan-design-review/SKILL.md', 'gstack-context-restore/SKILL.md']) {
       expect(fs.readFileSync(path.join(root, skill), 'utf-8'), skill).toContain('fork_turns: "none"');
     }
   });
@@ -628,9 +618,8 @@ describe('host config correctness', () => {
     expect(factory.frontmatter.conditionalFields![0].add).toEqual({ 'disable-model-invocation': true });
   });
 
-  test('codex restores outside-review resolvers while retaining the Review Army restriction', () => {
-    expect(codex.suppressedResolvers).toContain('REVIEW_ARMY');
-    for (const resolver of ['CODEX_SECOND_OPINION', 'ADVERSARIAL_STEP', 'CODEX_PLAN_REVIEW', 'CODEX_DOC_REVIEW', 'DESIGN_OUTSIDE_VOICES']) {
+  test('codex renders both code reviewers', () => {
+    for (const resolver of ['REVIEW_READS', 'DESIGN_OUTSIDE_VOICES']) {
       expect(codex.suppressedResolvers).not.toContain(resolver);
     }
   });
@@ -819,7 +808,7 @@ describe('Copilot host render (#393)', () => {
   });
 
   test('the tool-name glossary lands ahead of the preamble STATUS rules', () => {
-    const md = read('gstack-review');
+    const md = read('gstack-ship');
     const glossary = md.indexOf('**GitHub Copilot tool names:**');
     expect(glossary).toBeGreaterThan(-1);
     expect(glossary).toBeLessThan(md.indexOf('Read the echoed `KEY: value` STATUS lines'));
@@ -901,14 +890,14 @@ describe('Antigravity CLI host render', () => {
       expect(md).not.toContain('.codex/skills');
       expect(md).not.toMatch(/\.gemini\/(?:config\/)?skills/);
     }
-    expect(read('gstack-review')).toContain('GSTACK_ROOT=~/.gemini/antigravity-cli/skills/gstack');
-    expect(fs.readFileSync(path.join(dir, 'gstack-review', 'sections', 'full-workflow.md'), 'utf8')).toContain('_r=~/.gemini/antigravity-cli/skills/gstack');
+    expect(read('gstack-ship')).toContain('GSTACK_ROOT=~/.gemini/antigravity-cli/skills/gstack');
+    expect(fs.readFileSync(path.join(dir, 'gstack-review', 'SKILL.md'), 'utf8')).toContain('`~/.gemini/antigravity-cli/skills/gstack/bin/gstack-outside-voice run');
     expect(read('gstack-upgrade')).toContain('$HOME/.gemini/antigravity-cli/skills/gstack/.source-path');
     expect(read('gstack-upgrade')).toContain('./setup --host agy --refresh-registered');
   });
 
   test('the tool-name glossary names the documented tools ahead of the preamble STATUS rules', () => {
-    const md = read('gstack-review');
+    const md = read('gstack-ship');
     const glossary = md.indexOf('**Antigravity tool names:**');
     expect(glossary).toBeGreaterThan(-1);
     expect(glossary).toBeLessThan(md.indexOf('Read the echoed `KEY: value` STATUS lines'));
@@ -946,16 +935,13 @@ describe('Gemini CLI host render', () => {
       expect(md).not.toContain('.codex/skills');
       expect(md).not.toContain('antigravity-cli/skills');
     }
-    expect(read('gstack-review')).toContain('_d=.gemini/skills/gstack');
-    expect(read('gstack-review')).toContain('GSTACK_ROOT=~/$_d');
-    expect(fs.readFileSync(path.join(dir, 'gstack-review', 'sections', 'full-workflow.md'), 'utf8')).toContain('_d=.gemini/skills/gstack');
-    expect(fs.readFileSync(path.join(dir, 'gstack-review', 'sections', 'full-workflow.md'), 'utf8')).toContain('_r=~/$_d');
+    expect(fs.readFileSync(path.join(dir, 'gstack-review', 'SKILL.md'), 'utf8')).toContain('`~/.gemini/skills/gstack/bin/gstack-outside-voice run');
     expect(read('gstack-upgrade')).toContain('$HOME/.gemini/skills/gstack/.source-path');
     expect(read('gstack-upgrade')).toContain('./setup --host gemini --refresh-registered');
   });
 
   test('the tool-name glossary names Gemini CLI 0.66.0 tools and Antigravity\'s, ahead of the preamble STATUS rules', () => {
-    const md = read('gstack-review');
+    const md = read('gstack-ship');
     const glossary = md.indexOf('**Gemini CLI tool names:**');
     expect(glossary).toBeGreaterThan(-1);
     expect(glossary).toBeLessThan(md.indexOf('Read the echoed `KEY: value` STATUS lines'));
@@ -989,7 +975,7 @@ describe('host renders name the host\'s own tools and identities (#2626, #2015, 
   const read = (subdir: string, skill: string) => fs.readFileSync(path.join(OUT, subdir, 'skills', skill, 'SKILL.md'), 'utf8');
 
   test.each([['.opencode', '`question` tool'], ['.hermes', '`clarify` tool']])('%s preamble maps AskUserQuestion to %s', (subdir, tool) => {
-    const md = read(subdir, 'gstack-review');
+    const md = read(subdir, 'gstack-ship');
     const glossary = md.indexOf(tool);
     expect(glossary).toBeGreaterThan(-1);
     expect(glossary).toBeLessThan(md.indexOf('Read the echoed `KEY: value` STATUS lines'));
@@ -1032,7 +1018,7 @@ describe('agent-runtime hosts never leak the Claude "Agent tool" name', () => {
     for (const artifact of rendered) {
       const content = fs.readFileSync(path.join(OUT, host, artifact.relativePath), 'utf8');
       if (/\bAgent tool\b/.test(content)) leaks.push(artifact.relativePath);
-      if (content.includes(`via ${token}`)) mentions++;
+      if (content.includes(`via ${token}`) || content.includes(`through ${token}`)) mentions++;
     }
     expect(leaks).toEqual([]);
     expect(mentions).toBeGreaterThan(0);

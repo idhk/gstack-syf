@@ -1,1 +1,1 @@
-{"blob":"8ce877576ea956c8b16ae92598b190a16ea05d45","since":10,"nonBehavioral":"Remove retired workflow entry from FREE_ONLY_PR_FILES; no eval selection or verdict can change"}
+{"blob":"ebaeede1afc8dd1043dfb1bde0f5e8b16d016b61","since":11,"nonBehavioral":"Drops a deleted helper from the list of the pull request profile"}

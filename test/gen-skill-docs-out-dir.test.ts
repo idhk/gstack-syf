@@ -29,7 +29,7 @@ describe('gen-skill-docs --out-dir (B2 render isolation)', () => {
   test('renders :user to out-dir, rewrites section paths, leaves worktree canonical', () => {
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'gstack-home-'));
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gstack-out-'));
-    const worktreeSkill = path.join(ROOT, 'ship', 'SKILL.md');
+    const worktreeSkill = path.join(ROOT, 'office-hours', 'SKILL.md');
     const beforeHash = hashFile(worktreeSkill);
     const beforePorcelain = porcelain();
     try {
@@ -46,8 +46,8 @@ describe('gen-skill-docs --out-dir (B2 render isolation)', () => {
       );
       expect(res.status).toBe(0);
 
-      const outSkill = path.join(outDir, 'ship', 'SKILL.md');
-      const outSection = path.join(outDir, 'ship', 'sections', 'adversarial.md');
+      const outSkill = path.join(outDir, 'office-hours', 'SKILL.md');
+      const outSection = path.join(outDir, 'office-hours', 'sections', 'design-and-handoff.md');
       expect(fs.existsSync(outSkill)).toBe(true);
       const skillContent = fs.readFileSync(outSkill, 'utf-8');
 
@@ -63,15 +63,15 @@ describe('gen-skill-docs --out-dir (B2 render isolation)', () => {
       expect(skillContent).toContain('Brain Context Load');
 
       // (c) section refs repointed to the out-dir; none left pointing at the install
-      expect(skillContent).toContain(`${outDir}/ship/sections/`);
-      expect(skillContent).not.toContain('~/.claude/skills/gstack/ship/sections/');
+      expect(skillContent).toContain(`${outDir}/office-hours/sections/`);
+      expect(skillContent).not.toContain('~/.claude/skills/gstack/office-hours/sections/');
 
       // (d) bin refs are NOT rewritten — they still resolve to the global install
       expect(skillContent).toContain('~/.claude/skills/gstack/bin/');
 
-      // (e) the SAVE block landed in the rendered section file
+      // (e) the SAVE block landed, and the section file is there
       expect(fs.existsSync(outSection)).toBe(true);
-      expect(fs.readFileSync(outSection, 'utf-8')).toContain('Save Results to Brain');
+      expect(skillContent).toContain('Save Results to Brain');
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true });
       fs.rmSync(outDir, { recursive: true, force: true });
@@ -114,8 +114,7 @@ describe('gen-skill-docs --out-dir (B2 render isolation)', () => {
       }
       expect(skill).not.toContain(renderDir);
       expect(skill).toContain('~/.claude/skills/gstack/bin/');
-      expect(fs.readFileSync(path.join(workDir, 'office-hours', 'sections', 'design-and-handoff.md'), 'utf-8'))
-        .toContain('gbrain put "office-hours/');
+      expect(skill).toContain('gbrain put "office-hours/');
       expect(snapshot()).toEqual(before);
     } finally {
       fs.rmSync(base, { recursive: true, force: true });

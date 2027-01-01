@@ -16,7 +16,7 @@ import { PREGATE_CONFIG_PATH } from './config';
 import { isDocsEmptyLane, isInertNoTests, isProtectedTree } from './docs-lane';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { buildGraph, isTestFile, listRepoFiles, testsFor, type Graph } from './import-graph';
+import { buildGraph, deadDependencies, isTestFile, listRepoFiles, testsFor, type Graph } from './import-graph';
 import { extractMarkdownLinkTargets, hasSpecialLinkSite, resolveMarkdownTarget } from './markdown-links';
 import { playwrightOwned } from './playwright-spec';
 import { stampFileKind, versionStampOnly } from './stamp-only';
@@ -141,7 +141,7 @@ function touchedMatches(t: PregateContext['touched'][number], globs: readonly st
 }
 
 const WORKFLOW_FILE = /^\.github\/workflows\/.+\.ya?ml$/i;
-const OTHER_EXT = /^\.(?:[cm]?[jt]sx?|py|rb|go|rs|dart|bats|sh|bash|json|ya?ml|md|txt|map|snap)(?![\w-])/i;
+const OTHER_EXT = /^\.(?:[cm]?[jt]sx?|gjs|gts|py|rb|go|rs|dart|bats|sh|bash|json|ya?ml|md|txt|map|snap)(?![\w-])/i;
 const DIR_SWITCH = /\b(?:cd|pushd|workspace|workspaces)\b|--(?:cwd|prefix|dir|root|filter)(?:=|\s)|(?:^|\s)-[Cw](?:\s|$)/;
 
 function stemOf(file: string): string {
@@ -261,6 +261,44 @@ function isRunnerConfigNamer(ctx: PregateContext, namer: string, file: string): 
 }
 
 /**
+ * The commands a runner config runs, in pieces that can be compared: each `package.json` script, each line of a workflow or, for a
+ * list item such as a step, the item with the lines under it, or a whole Makefile, whose targets share variables and
+ * prerequisites. A `package.json` that doesn't parse is one piece.
+ */
+function runnerCommands(rel: string, text: string): string[] {
+  if (isMakefilePath(rel)) return [makefileExecutableText(text)];
+  if (isPackageJsonPath(rel)) {
+    try {
+      const scripts: unknown = JSON.parse(text.replace(/^\uFEFF/, ''))?.scripts;
+      return scripts && typeof scripts === 'object' ? Object.values(scripts).filter(v => typeof v === 'string') : [];
+    } catch { return [text]; }
+  }
+  const pieces: string[] = [];
+  let item = Infinity;
+  for (const line of workflowExecutableText(text).split('\n')) {
+    if (!line.trim()) continue;
+    const indent = line.search(/\S/);
+    if (indent > item) { pieces[pieces.length - 1] += `\n${line}`; continue; }
+    item = /^\s*- /.test(line) ? indent : Infinity;
+    pieces.push(line);
+  }
+  return pieces;
+}
+
+/** Each of `tests` that a new or changed command of a touched runner config names, with that config: the tests that read the config check its form, not what it runs (#3537). */
+function namedByEditedCommands(ctx: PregateContext, tests: readonly string[]): Array<{ test: string; config: string }> {
+  return ctx.touched.flatMap(({ path: config, status, renamedFrom }) => {
+    if (status === 'D' || !(isPackageJsonPath(config) || isMakefilePath(config) || WORKFLOW_FILE.test(config))) return [];
+    const text = readWorkingTree(ctx.repoRoot, config).text;
+    if (text === null) return [];
+    const before = new Set(runnerCommands(config, readAtMergeBase(ctx, renamedFrom ?? config, ['100644', '100755']) ?? ''));
+    const edited = runnerCommands(config, text).filter(c => !before.has(c)).join('\n');
+    const dir = isPackageJsonPath(config) ? path.posix.dirname(config) : '.';
+    return tests.filter(test => mentionsFile(edited, test, dir === '.' ? undefined : dir)).map(test => ({ test, config }));
+  });
+}
+
+/**
  * Tracked files outside Markdown that mention `file`'s name without its final extension anywhere, where the import graph cannot
  * see: a curation list, a durations manifest, a script, a workflow, an extensionless path (`node test/alpha.test`), a dotted
  * module (`tests.test_alpha`), or an escaped or encoded path (`\talpha.test.js`, `test%2Falpha.test.js`). A file whose every mention sits under
@@ -332,7 +370,7 @@ function linkedBy(ctx: PregateContext, gone: ReadonlySet<string>, file: string):
 
 
 /** Test languages whose importers the graph resolves file by file; a Go or Ruby test may define helpers its package still uses. */
-const RESOLVED_IMPORTS = /\.(?:[cm]?[jt]sx?|py|dart)$/;
+const RESOLVED_IMPORTS = /\.(?:[cm]?[jt]sx?|gjs|gts|py|dart)$/;
 
 const shown = (files: readonly string[]) => `${files.slice(0, 8).join(' ')}${files.length > 8 ? ` … +${files.length - 8} more` : ''}`;
 
@@ -540,7 +578,7 @@ function namerCoverage(ctx: PregateContext, graph: Graph, gone: ReadonlySet<stri
  */
 function removedPath(ctx: PregateContext, graph: Graph, gone: ReadonlySet<string>, file: string, mdCache: MarkdownLinkCache, pkgManifests: readonly string[]): { removed: Removed; suite: string[] } | { refused: string; suite?: string[] } {
   if (!isTestFile(file)) return { refused: 'removed, but only a removed test is waived; any other removal owes what an edit owes' };
-  if (!RESOLVED_IMPORTS.test(file) && !file.endsWith('.bats')) return { refused: 'removed, but a Go or Ruby test may define helpers its package still uses, which the graph cannot see' };
+  if (!RESOLVED_IMPORTS.test(file) && !/\.(?:bats|test\.sh)$/.test(file)) return { refused: 'removed, but a Go or Ruby test may define helpers its package still uses, which the graph cannot see' };
   const edges = [...graph.reverse].filter(([k]) => k === file || (k.endsWith('/**') && file.startsWith(k.slice(0, -2)))).flatMap(([, list]) => list);
   const importers = [...new Set(edges.map(e => e.from))].filter(f => !gone.has(f)).sort();
   if (importers.length) return { refused: `removed, but still imported by ${shown(importers)}` };
@@ -613,6 +651,7 @@ export function selectLanes(ctx: PregateContext): Selection {
     if (!touched.some(t => touchedMatches(t, e.inputs) || touchedMatches(t, e.outputs))) continue;
     for (const out of outputsOf(all, e.outputs)) if (!seeds.has(out)) seeds.set(out, `generated by ${e.id}`);
   }
+  provenance.push(...deadDependencies(graph, ctx.config.dependencies, [...seeds.keys()]));
   for (const [file, why] of seeds) {
     const m = testsFor(graph, file, ctx.config.dependencies);
     for (const t of m.tests) tests.add(t);
@@ -669,6 +708,9 @@ export function selectLanes(ctx: PregateContext): Selection {
       provenance.push(`${file}: ${r.refused}; no lane until declared`);
     }
     noLane.push(file);
+  }
+  for (const { test, config } of namedByEditedCommands(ctx, [...graph.tests].filter(t => !goneSet.has(t)))) {
+    if (!tests.has(test)) { tests.add(test); provenance.push(`${test} (named by an edited command in ${config})`); }
   }
   const alwaysRun = new Set<string>();
   if (tests.size || noLane.length || seeds.has(ALWAYS_RUN_PATH)) {

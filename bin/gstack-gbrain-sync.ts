@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bun --no-env-file --config=/dev/null
+#!/usr/bin/env -S bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null
 /**
  * gstack-gbrain-sync — V1 unified sync verb.
  *
@@ -60,9 +60,13 @@ import { redactFindingSpans } from "../lib/redact-engine";
 import { bunIsolationArgs } from "../lib/bun-isolation";
 import { dbUnreachableReason, localEngineStatus, localEngineStatusDetail, type LocalEngineStatus } from "../lib/gbrain-local-status";
 import { buildGbrainEnv, spawnGbrain, spawnGbrainAsync, execGbrainJson, NEEDS_SHELL_ON_WINDOWS, bashScriptInvocation } from "../lib/gbrain-exec";
-import { repoPolicyTier as sharedRepoPolicyTier } from "../lib/gbrain-repo-policy-client";
+import { repoPolicyTierBatch } from "../lib/gbrain-repo-policy-client";
 import { checkOwnedStagingDir } from "../lib/staging-guard";
+import { describeNotes, findNotesInProjects, noteLevel, noteSummary, type NoteCheck } from "../lib/note-leaks";
+import { loadStateFile } from "../lib/memory-ingest-landing";
+import { CHECK_NOTES, isCodeProject } from "../lib/note-source";
 import { resolveStateRoot } from "../lib/state-root";
+import { isKeptOut, originLimit } from "../lib/code-intelligence/selection";
 import type { TranscriptConsent } from "./gstack-memory-ingest";
 import {
   describeTranscriptPolicy,
@@ -95,6 +99,10 @@ export interface CliArgs {
   memorySources?: string;
   /** A6: remove gstack code sources whose worktree is provably gone (with --dry-run: report only). */
   pruneGone?: boolean;
+  /** Sync only the registered curated-artifacts source (used by gstack-brain-sync / wireup after worktree advance). */
+  artifactsSyncOnly?: boolean;
+  /** Only look for the person's notes in code projects and list every one. Changes nothing. */
+  checkNotes?: boolean;
 }
 
 interface CodeStageDetail {
@@ -113,6 +121,8 @@ interface CodeStageDetail {
     | "refused-reclone"
     | "refused-egress-receipt"
     | "skipped-policy-read-only"
+    | "skipped-kept-out"
+    | "refused-kept-out-unreadable"
     | "refused-policy-deny"
     | "refused-policy-unreadable";
 }
@@ -216,6 +226,8 @@ export const MEMORY_INGEST_TYPES = [
   "transcript",
   "eureka",
   "learning",
+  "decision",
+  "checkpoint",
   "timeline",
   "ceo-plan",
   "design-doc",
@@ -283,20 +295,135 @@ export function federatedCuratedSourceId(env?: NodeJS.ProcessEnv): string | null
 }
 
 /** A source this installation maintains for its curated artifacts (the worktree or the state root). */
+function normalizeSourcePath(p: string): string {
+  let resolved = p;
+  try {
+    resolved = realpathSync(p);
+  } catch {
+    resolved = p;
+  }
+  resolved = resolved.replace(/\\/g, "/").replace(/\/+$/, "");
+  const m = resolved.match(/^([A-Za-z]):(\/.*)?$/);
+  if (m) resolved = "/" + m[1].toLowerCase() + (m[2] ?? "");
+  return resolved;
+}
+
 function isArtifactsSourceRow(r: { local_path?: string | null }, env?: NodeJS.ProcessEnv): boolean {
-  const realOrSelf = (p: string): string => {
-    try {
-      return realpathSync(p);
-    } catch {
-      return p;
-    }
-  };
-  const home = (env ?? process.env).HOME || HOME;
+  const effectiveEnv = env ?? process.env;
+  const home = effectiveEnv.HOME || effectiveEnv.USERPROFILE || HOME;
+  const stateRoot = resolveStateRoot(effectiveEnv);
   const owned = new Set([
-    realOrSelf((env ?? process.env).GSTACK_BRAIN_WORKTREE || join(home, ".gstack-brain-worktree")),
-    realOrSelf(GSTACK_HOME),
+    normalizeSourcePath(effectiveEnv.GSTACK_BRAIN_WORKTREE || join(home, ".gstack-brain-worktree")),
+    normalizeSourcePath(stateRoot),
+    normalizeSourcePath(GSTACK_HOME),
   ]);
-  return !!r.local_path && owned.has(realOrSelf(r.local_path));
+  return !!r.local_path && owned.has(normalizeSourcePath(r.local_path));
+}
+
+function gitHeadOf(dir: string): string | null {
+  if (!existsSync(join(dir, ".git"))) return null;
+  const r = spawnSync("git", ["-C", dir, "rev-parse", "HEAD"], {
+    encoding: "utf-8",
+    timeout: 10_000,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  return r.status === 0 ? (r.stdout || "").trim() || null : null;
+}
+
+function readIndexedHeadMarker(markerPath: string): string | null {
+  if (!existsSync(markerPath)) return null;
+  try {
+    return readFileSync(markerPath, "utf-8").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeIndexedHeadMarker(markerPath: string, value: string): void {
+  try {
+    writeFileSync(markerPath, value + "\n", "utf-8");
+  } catch {
+    // Non-fatal; indexing retry state stays best-effort if state root is read-only.
+  }
+}
+
+function sanitizeSyncDetail(raw: string): string {
+  const scrubbedDsn = raw.replace(/postgres(?:ql)?:\/\/\S+/gi, "postgres://***REDACTED***");
+  return sanitizeEmbedReason(scrubbedDsn);
+}
+
+function syncArtifactsSourceIfNeeded(
+  drain: { status?: unknown } | null,
+  env: NodeJS.ProcessEnv = process.env,
+  allowReclone = false,
+): { ok: true } | { ok: false; summary: string } {
+  if (env.GSTACK_BRAIN_NO_SYNC === "1") return { ok: true };
+  const status = typeof drain?.status === "string" ? drain.status : null;
+  if (status && ["error", "blocked", "push_failed", "unknown"].includes(status)) return { ok: true };
+  const raw = execGbrainJson(["sources", "list", "--json"], { baseEnv: env, timeout: 10_000 });
+  if (raw === null) return { ok: true };
+  const rows = parseSourcesList(raw);
+  const explicit = env.GSTACK_BRAIN_SOURCE_ID;
+  const row = rows.find((r) => (explicit ? r.id === explicit : isArtifactsSourceRow(r, env)));
+  if (!row?.id) return { ok: true };
+
+  const stateRoot = resolveStateRoot(env);
+  const markerPath = join(stateRoot, ".brain-sync-indexed-head");
+  const artifactsHead = gitHeadOf(stateRoot);
+  const syncedHead = (row.local_path ? gitHeadOf(row.local_path) : null) ?? artifactsHead;
+  const lastIndexed = readIndexedHeadMarker(markerPath);
+  const retryPending =
+    lastIndexed !== null && (lastIndexed === "pending" || (syncedHead !== null && lastIndexed !== syncedHead));
+  const drainPushed = status === "ok" || status === "held" || status === "collision";
+  if (row.page_count !== 0 && !drainPushed && !retryPending) return { ok: true };
+
+  const ap = detectAutopilot(env);
+  if (ap.active) {
+    writeIndexedHeadMarker(markerPath, "pending");
+    return {
+      ok: false,
+      summary: `refused: gbrain autopilot is active (${sanitizeSyncDetail(ap.signal || "detected") || "detected"}); stop autopilot before syncing source ${row.id}`,
+    };
+  }
+  const reclone = decideCodeSync(row.id, env, allowReclone, () => rows);
+  if (!reclone.allow) {
+    writeIndexedHeadMarker(markerPath, "pending");
+    return { ok: false, summary: `refused: ${sanitizeSyncDetail(reclone.reason) || "reclone refused"}` };
+  }
+  try {
+    writeReceipt({
+      sink: "gbrain-sync",
+      host: "gbrain-db (user-configured DATABASE_URL)",
+      payloadClass: `curated-artifacts-sync source=${row.id} (sent by gbrain subprocess)`,
+      bytes: 0,
+      sha256: null,
+      consent: "gbrain setup consent + curated artifacts sync",
+      env,
+    });
+  } catch (err) {
+    writeIndexedHeadMarker(markerPath, "pending");
+    const msg = sanitizeSyncDetail(err instanceof Error ? err.message : String(err)) || "receipt write failed";
+    return { ok: false, summary: `EGRESS_RECEIPT_FAILED: ${msg} — artifacts sync refused` };
+  }
+
+  const help = spawnGbrain(["sync", "--help"], { baseEnv: env, timeout: 10_000, announce: false });
+  const lacksSourceFlag = help.status === 0 && !/--source/.test((help.stdout || "") + (help.stderr || ""));
+  const syncArgs = lacksSourceFlag && row.local_path ? ["sync", "--repo", row.local_path] : ["sync", "--source", row.id];
+  const r = spawnGbrain(syncArgs, { baseEnv: env, timeout: 120_000, announce: false });
+  if (r.status === 0) {
+    if (syncedHead) writeIndexedHeadMarker(markerPath, syncedHead);
+    return { ok: true };
+  }
+  writeIndexedHeadMarker(markerPath, "pending");
+  const rawDetail =
+    r.error?.message ||
+    (r.stderr || r.stdout || "").trim().split("\n").pop()?.trim() ||
+    `exit ${r.status ?? "unknown"}`;
+  const detail = sanitizeSyncDetail(rawDetail) || `exit ${r.status ?? "unknown"}`;
+  return {
+    ok: false,
+    summary: `gbrain sync --source ${row.id} failed (${detail.slice(0, 200)}); will retry on next /sync-gbrain`,
+  };
 }
 
 /**
@@ -359,6 +486,8 @@ export function brainSyncStageVerdict(
  * page refused. The counts decide: a failed page makes the row WARN, and a run
  * that imported nothing while pages failed is ERR. A source file that could not
  * be parsed is never retried as an import, so it is a note, not a failure.
+ * Sessions left for the next run because Git did not answer make the row WARN
+ * and name the folder, or a Git that hangs every time would go unseen.
  */
 export function memoryStageVerdict(
   status: number | null,
@@ -370,17 +499,22 @@ export function memoryStageVerdict(
   const summary = (errLine || memLines.slice(-1)[0] || "ingest pass complete")
     .replace(/^.*\[memory-ingest\]\s*/, "")
     .replace(/^ERR:\s*/, "");
+  const leftOut = memLines.filter((l) => /password or key|passwords and keys/.test(l)).map((l) => l.replace(/^.*\[memory-ingest\]\s*/, "")).filter((l) => l !== summary);
+  const held = leftOut.length > 0 ? `; ${leftOut.join("; ")}` : "";
   if (status !== 0) {
-    return { ok: false, summary: `${summary}${status === null ? " (killed by signal / timeout)" : ` (exit ${status})`}` };
+    return { ok: false, summary: `${summary}${status === null ? " (killed by signal / timeout)" : ` (exit ${status})`}${held}` };
   }
   const parseFailed = typeof counts?.parse_failed === "number" ? counts.parse_failed : 0;
   const failed = Math.max(0, (typeof counts?.failed === "number" ? counts.failed : 0) - parseFailed);
   const unparsed = parseFailed > 0 ? `; ${parseFailed} source file(s) could not be parsed and were skipped` : "";
-  if (failed === 0) return { ok: true, summary: summary + unparsed };
+  const waiting = memLines.find((l) => l.includes("transcript(s) for the next run: Git did not answer"))?.replace(/^.*\[memory-ingest\]\s*/, "");
+  const waits = waiting ? `; ${waiting}` : "";
+  const changeKeys = memLines.some((l) => l.includes("were in the brain before") || l.includes("is still in the brain"));
+  if (failed === 0) return { ok: true, ...(waiting || changeKeys ? { warn: true } : {}), summary: summary + (waiting === summary ? "" : waits) + held + unparsed };
   const written = typeof counts?.written === "number" ? counts.written : 0;
   const first = memLines.find((l) => l.includes("[memory-ingest] FAILED "));
   const cause = first ? `; first: ${first.replace(/^.*\[memory-ingest\] FAILED\s*/, "").slice(0, 240)}` : "";
-  const line = `${written} imported, ${failed} failed (retried next run; each failure: gstack-memory-ingest --incremental)${cause}${unparsed}`;
+  const line = `${written} imported, ${failed} failed (retried next run; each failure: gstack-memory-ingest --incremental)${cause}${waits}${held}${unparsed}`;
   return written === 0 ? { ok: false, summary: line } : { ok: true, warn: true, summary: line };
 }
 
@@ -635,6 +769,9 @@ Options:
                        the mode for that run, but a new@ cutoff and the
                        transcript_repos allowlist still apply. See
                        setup-gbrain/memory.md#transcripts.
+  --check-notes        List private notes that ended up in a code project, with
+                       how to remove each. Changes nothing. Exits 1 when it
+                       finds any. Every sync also looks for them.
   --help               This text.
 
 Stages run in order: code → memory ingest → curated git push, then (lock-free)
@@ -659,6 +796,8 @@ function parseArgs(): CliArgs {
   let allowReclone = false;
   let memorySources: string | undefined;
   let pruneGone = false;
+  let artifactsSyncOnly = false;
+  let checkNotes = false;
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -690,6 +829,8 @@ function parseArgs(): CliArgs {
       case "--dream": dream = true; break;
       case "--no-dream": noDream = true; break;
       case "--prune-gone-worktrees": pruneGone = true; break;
+      case "--artifacts-sync-only": artifactsSyncOnly = true; break;
+      case "--check-notes": checkNotes = true; break;
       case "--help":
       case "-h":
         printUsage();
@@ -701,14 +842,14 @@ function parseArgs(): CliArgs {
     }
   }
 
-  return { mode, quiet, noCode, noMemory, noBrainSync, codeOnly, dream, noDream, embed, allowReclone, memorySources, pruneGone };
+  return { mode, quiet, noCode, noMemory, noBrainSync, codeOnly, dream, noDream, embed, allowReclone, memorySources, pruneGone, artifactsSyncOnly, checkNotes };
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 function repoRoot(): string | null {
   try {
-    const out = execSync("git rev-parse --show-toplevel", { encoding: "utf-8", timeout: 2000 });
+    const out = execSync("git rev-parse --show-toplevel", { encoding: "utf-8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] });
     return out.trim();
   } catch {
     return null;
@@ -1246,7 +1387,9 @@ function warnProbeTimeout(stage: "code" | "memory" | "embed" | "dream"): void {
  * but says so, instead of the misleading "store could not be read".
  */
 export function repoPolicyTier(url: string | null): "read-write" | "read-only" | "deny" | "unset" | "error" {
-  const res = sharedRepoPolicyTier(url, process.env);
+  // The batch lookup: the single one replaces a damaged store with an empty one, which would lift every deny.
+  const res = url ? repoPolicyTierBatch([url], process.env).get(url) : undefined;
+  if (!res) return "unset";
   if (res.error === "spawn-failed") {
     process.stderr.write(
       "[gstack-gbrain-sync] the repo-policy helper could not be spawned (bash missing from PATH?) — " +
@@ -1475,8 +1618,17 @@ async function runCodeImport(args: CliArgs, previous?: SyncState): Promise<Stage
 
   // Per-repo trust tier — checked BEFORE the dry-run branch so previews report
   // the refusal honestly instead of claiming they would sync.
-  const policyUrl = originUrl();
-  const tier = repoPolicyTier(policyUrl);
+  let policyUrl = originUrl();
+  let tier: ReturnType<typeof repoPolicyTier>;
+  try {
+    const limited = originLimit(root); // any URL of the origin can carry the policy
+    policyUrl = limited?.url ?? policyUrl;
+    const own = repoPolicyTier(policyUrl);
+    tier = limited?.limit ?? own; // one URL alone can look fine when another can't be read
+  } catch {
+    tier = "error";
+  }
+  const shownUrl = policyUrl?.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, "$1"); // no login: this is printed and saved
   if (tier === "read-only") {
     // Honoring an explicit user setting (search allowed, page writes never) is
     // a clean skip, not a stage failure — code ingest writes pages.
@@ -1485,13 +1637,13 @@ async function runCodeImport(args: CliArgs, previous?: SyncState): Promise<Stage
       ran: false,
       ok: true,
       duration_ms: Date.now() - t0,
-      summary: `skipped — repo policy is read-only for ${policyUrl} (code ingest writes pages). Change with: gstack-gbrain-repo-policy set ${policyUrl} read-write`,
+      summary: `skipped — repo policy is read-only for ${shownUrl} (code ingest writes pages). Change with: gstack-gbrain-repo-policy set ${shownUrl} read-write`,
       detail: { source_id: sourceId, source_path: root, status: "skipped-policy-read-only" },
     };
   }
   if (tier === "deny" || tier === "error") {
     const why = tier === "deny"
-      ? `repo policy is deny for ${policyUrl} — no gbrain ingest for this repo. Change with: gstack-gbrain-repo-policy set ${policyUrl} read-write`
+      ? `repo policy is deny for ${shownUrl} — no gbrain ingest for this repo. Change with: gstack-gbrain-repo-policy set ${shownUrl} read-write`
       : "repo policy store exists but could not be read (gstack-gbrain-repo-policy get failed) — refusing ingest rather than bypassing a set policy";
     return {
       name: "code",
@@ -1500,6 +1652,30 @@ async function runCodeImport(args: CliArgs, previous?: SyncState): Promise<Stage
       duration_ms: Date.now() - t0,
       summary: `refused: ${why}`,
       detail: { source_id: sourceId, source_path: root, status: tier === "deny" ? "refused-policy-deny" : "refused-policy-unreadable" },
+    };
+  }
+
+  let keptOut: boolean;
+  try {
+    keptOut = isKeptOut(root);
+  } catch (err) {
+    return {
+      name: "code",
+      ran: true,
+      ok: false,
+      duration_ms: Date.now() - t0,
+      summary: `refused: could not check whether you marked this repository "no" (${err instanceof Error ? err.message : err})`,
+      detail: { source_id: sourceId, source_path: root, status: "refused-kept-out-unreadable" },
+    };
+  }
+  if (keptOut) {
+    return {
+      name: "code",
+      ran: false,
+      ok: true,
+      duration_ms: Date.now() - t0,
+      summary: `skipped — you marked this repository "no". Change with: gstack-code-intelligence consent '${root}' yes`,
+      detail: { source_id: sourceId, source_path: root, status: "skipped-kept-out" },
     };
   }
 
@@ -2184,11 +2360,12 @@ function runBrainSyncPush(args: CliArgs): StageResult {
     ? ["ignore", "ignore", "ignore"]
     : ["ignore", "inherit", "inherit"];
 
-  spawnSync(discover.cmd, discover.argv, { stdio, timeout: 60 * 1000, shell: discover.shell });
+  const syncEnv = { ...buildGbrainEnv({ announce: false }), GSTACK_BRAIN_NO_SYNC: "1" };
+  spawnSync(discover.cmd, discover.argv, { stdio, timeout: 60 * 1000, shell: discover.shell, env: syncEnv });
   const statusPath = join(GSTACK_HOME, ".brain-sync-status.json");
   const statusStamp = () => (existsSync(statusPath) ? `${statSync(statusPath).mtimeMs}:${readFileSync(statusPath, "utf-8")}` : null);
   const before = statusStamp();
-  const result = spawnSync(once.cmd, once.argv, { stdio, timeout: 60 * 1000, shell: once.shell });
+  const result = spawnSync(once.cmd, once.argv, { stdio, timeout: 60 * 1000, shell: once.shell, env: syncEnv });
 
   if (result.status !== 0) {
     return { name: "brain-sync", ran: true, ok: false, duration_ms: Date.now() - t0, summary: `gstack-brain-sync exited ${result.status}` };
@@ -2202,7 +2379,18 @@ function runBrainSyncPush(args: CliArgs): StageResult {
       drain = { status: "unknown", message: `${statusPath} is unreadable` };
     }
   }
-  return { name: "brain-sync", ran: true, duration_ms: Date.now() - t0, ...brainSyncStageVerdict(drain) };
+  const syncOutcome = syncArtifactsSourceIfNeeded(drain, process.env, args.allowReclone);
+  const verdict = brainSyncStageVerdict(drain);
+  if (!syncOutcome.ok) {
+    return {
+      name: "brain-sync",
+      ran: true,
+      duration_ms: Date.now() - t0,
+      ok: false,
+      summary: `${verdict.summary}; ${syncOutcome.summary}`,
+    };
+  }
+  return { name: "brain-sync", ran: true, duration_ms: Date.now() - t0, ...verdict };
 }
 
 export type EmbedGateDecision =
@@ -2833,6 +3021,8 @@ interface SyncState {
   unavailable_sources?: Record<string, UnavailableSource>;
   /** A6: what this machine knew about each code source it synced (ownership proof). */
   code_sources?: Record<string, CodeSourceRecord>;
+  /** Notes in code projects: the sources and Git folders that need no second look, what the person was told once, and where notes can go (lib/note-source reads it). */
+  notes_check?: { pages?: string[]; history?: string[]; told?: string[]; settings?: string[]; places?: string[] };
 }
 
 function loadSyncState(): SyncState {
@@ -3010,9 +3200,77 @@ function pruneGoneWorktrees(dryRun: boolean): number {
   }
 }
 
+// ── Private notes in code projects ─────────────────────────────────────────
+
+function checkNotes(state: SyncState, skipPages: string[] = [], skipHistory: string[] = []): NoteCheck {
+  const engine = localEngineStatus({ noCache: false });
+  const root = repoRoot();
+  return findNotesInProjects({
+    env: buildGbrainEnv({ announce: false }),
+    brain: engine === "ok" || engine === "timeout" ? "ask" : engine === "no-cli" || engine === "missing-config" || engine === "thin-client" ? "none" : "unavailable",
+    saved: loadStateFile(join(GSTACK_HOME, ".transcript-ingest-state.json")).state,
+    folders: [
+      ...Object.entries(state.code_sources ?? {}).filter(([id, r]) => id.startsWith("gstack-code-") || isCodeProject(r.path)).map(([, r]) => r.path),
+      ...(root && isCodeProject(root) ? [root] : []),
+    ],
+    skipPages,
+    skipHistory,
+  });
+}
+
+/**
+ * After the other stages: did a note end up in a code project, now or with an
+ * older gstack? The first look at a project also lists its pages in the brain
+ * and reads its Git history; later ones read the files, and the pages of the
+ * source just synced.
+ */
+function runNoteCheck(state: SyncState, stages: StageResult[]): StageResult {
+  const t0 = Date.now();
+  const saved = state.notes_check ?? {};
+  const source = stages.find((s) => s.name === "code")?.detail?.source_id;
+  const wrote = (stages.find((s) => s.name === "memory")?.pages_written ?? 0) > 0;
+  const check = checkNotes(state, (saved.pages ?? []).filter((id) => !(wrote && id === source)), saved.history);
+  // Told once: what is only in the history, pages somebody may have saved there on purpose, and what an older gbrain can't answer.
+  const told = new Set(saved.told ?? []);
+  const isNew = (key: string) => !told.has(key) && !!told.add(key);
+  check.past = check.past.filter((p) => isNew(`${p.folder}:${p.path}`));
+  check.notes = check.notes.filter((n) => n.kind !== "put" || isNew(`${n.folder}:${n.slug}`));
+  check.unchecked = check.unchecked.filter((u) => !u.lasting || isNew(u.what));
+  state.notes_check = {
+    pages: [...new Set([...(saved.pages ?? []), ...check.pagesDone])],
+    history: [...new Set([...(saved.history ?? []), ...check.historyDone])],
+    told: [...told],
+    settings: check.asked ? check.settings : saved.settings,
+    places: check.asked ? check.places : saved.places,
+  };
+  const level = noteLevel(check);
+  if (level !== "clean") console.error(["", ...describeNotes(check, 10), ""].join("\n"));
+  return {
+    name: "notes",
+    ran: true,
+    ok: level !== "error",
+    ...(level === "warn" ? { warn: true } : {}),
+    duration_ms: Date.now() - t0,
+    summary: noteSummary(check) + (level === "clean" ? "" : ` (see above; again with: ${CHECK_NOTES})`),
+  };
+}
+
 async function main(): Promise<void> {
   const args = parseArgs();
+  if (args.checkNotes) {
+    const check = checkNotes(loadSyncState());
+    console.log([noteSummary(check), ...describeNotes(check)].join("\n"));
+    process.exit(noteLevel(check) === "clean" ? 0 : 1);
+  }
   if (args.pruneGone) process.exit(pruneGoneWorktrees(args.mode === "dry-run"));
+  if (args.artifactsSyncOnly) {
+    const out = syncArtifactsSourceIfNeeded({ status: "ok" }, process.env, args.allowReclone);
+    if (!out.ok) {
+      if (!args.quiet) console.error(`[gbrain-sync] ${out.summary}`);
+      process.exit(1);
+    }
+    process.exit(0);
+  }
   // Read once at sync start: a config change made while the sync runs never
   // adds transcripts to this run.
   const consent = args.noMemory ? null : readTranscriptConsent();
@@ -3068,6 +3326,11 @@ async function main(): Promise<void> {
       if (args.mode === "full") state.last_full_sync = state.last_sync;
       state.last_stages = stages;
       recordCodeSource(state, stages);
+      if (stages.length > 0) {
+        stages.push(await withErrorContext("sync:notes", () => runNoteCheck(state, stages), "gstack-gbrain-sync").catch((err: unknown): StageResult => (
+          { name: "notes", ran: true, ok: false, duration_ms: 0, summary: `the check for private notes in code projects failed: ${err instanceof Error ? err.message : err}` }
+        )));
+      }
       trackGoneSources(state, args.quiet);
       saveSyncState(state);
     }

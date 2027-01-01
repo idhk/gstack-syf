@@ -14,7 +14,6 @@ import { E2E_TIERS, E2E_TOUCHFILES } from './helpers/touchfiles';
 import { addCodexTurnUsage, codexUsageCostUsd, NO_CODEX_USAGE, parseCodexJSONL, type CodexResult } from './helpers/codex-session-runner';
 import { runRecordedCodexEval } from './helpers/codex-eval';
 import { codexHostExecArgs, codexHostModel, codexHostToolCalls, codexHostTranscript, unwrapShellCommand } from './helpers/codex-host-runner';
-import { coverageAuditReadEvidence } from './helpers/coverage-audit-evidence';
 import { runSkillTest } from './helpers/session-runner';
 import { readSessionLedger } from './helpers/session-ledger';
 import { preflightAnthropicApi } from './helpers/anthropic-preflight';
@@ -55,7 +54,7 @@ describe('host selection: Claude-only cases skip with a reason, never fail', () 
     for (const id of gateCases) expect(hostSkipReason(id, 'claude')).toBeNull();
     for (const id of adapterCases) expect(hostSkipReason(id, 'codex')).toBeNull();
     expect(hostSkipReason('plan-mode-no-op', 'codex')).toBe(`Claude-only on the codex host: ${CLAUDE_ONLY_REASONS.pty}`);
-    expect(hostSkipReason('ship-docsync-store', 'codex')).toContain('not ported to the Codex host');
+    expect(hostSkipReason('shared-libs-read-only', 'codex')).toContain('not ported to the Codex host');
     expect(hostSkipReason('plan-ceo-review', 'codex')).toContain('no Codex host metadata');
   });
 
@@ -88,7 +87,7 @@ describe('host selection: Claude-only cases skip with a reason, never fail', () 
     const hostExcluded = manifest.entries.filter(entry => entry.status === 'excluded' && entry.reason?.includes('Claude-only on the codex host'));
     expect(hostExcluded.length).toBeGreaterThan(0);
     for (const entry of hostExcluded) expect(entry.reason, entry.file).toStartWith('skipped: ');
-    expect(manifest.entries.some(entry => entry.file === 'test/skill-e2e-ship-docsync.test.ts#ship-docsync-store' && entry.status === 'excluded')).toBe(true);
+    expect(manifest.entries.some(entry => entry.file === 'test/skill-e2e-shared-libs.test.ts#shared-libs-read-only' && entry.status === 'excluded')).toBe(true);
   });
 
   test('the Claude host plans exactly as before, with no host on the manifest', () => {
@@ -128,13 +127,13 @@ describe('per-case host metadata', () => {
     for (const id of Object.keys(E2E_HOSTS)) expect(Object.hasOwn(E2E_TOUCHFILES, id), id).toBe(true);
   });
 
-  test('classifies 51 adapter-only, 27 Claude-specific, 26 rework and 1 host-neutral case', () => {
+  test('classifies 30 adapter-only, 10 Claude-specific, 3 rework and 1 host-neutral case', () => {
     const counts: Record<string, number> = {};
     for (const support of Object.values(E2E_HOSTS)) counts[support] = (counts[support] ?? 0) + 1;
-    expect(counts.both).toBe(51);
-    expect(counts.rework).toBe(26);
+    expect(counts.both).toBe(30);
+    expect(counts.rework).toBe(3);
     expect(counts['host-neutral']).toBe(1);
-    expect(['pty', 'sdk', 'subagents', 'skill-tool', 'hermetic', 'self-host'].reduce((sum, reason) => sum + (counts[reason] ?? 0), 0)).toBe(27);
+    expect(['pty', 'sdk', 'subagents', 'skill-tool', 'hermetic', 'self-host'].reduce((sum, reason) => sum + (counts[reason] ?? 0), 0)).toBe(10);
   });
 });
 
@@ -205,14 +204,9 @@ describe('Codex runner parity', () => {
     const edits = codexHostTranscript(FILE_CHANGE, '/tmp/codex-host-fixture', '').filter(event => event.type === 'assistant' && event.message.content[0].type === 'tool_use');
     expect(edits.map(event => [event.message.content[0].name, event.message.content[0].input.file_path])).toEqual([
       ['Write', '/tmp/codex-host-fixture/notes.md'], ['Edit', '/tmp/codex-host-fixture/notes.md']]);
-    // A Codex `cat` of a fixture file is a read the coverage-audit evidence credits, as a native Bash read is.
-    const source = { path: '/w/src/billing.ts', content: 'export const a = 1;\n' };
-    const tests = { path: '/w/test/billing.test.ts', content: 'test("a", () => {});\n' };
-    const read = (id: string, file: string, out: string) => JSON.stringify({ type: 'item.completed', item: { id, type: 'command_execution', command: `/bin/bash -lc 'cat ${file}'`, aggregated_output: out, exit_code: 0, status: 'completed' } });
-    const lines = ['{"type":"thread.started","thread_id":"t1"}', read('item_0', 'src/billing.ts', source.content), read('item_1', 'test/billing.test.ts', tests.content)];
-    expect(coverageAuditReadEvidence(codexHostTranscript(lines, '/w', ''), { cwd: '/w', source, tests })).toEqual({ sourceRead: true, testsRead: true });
-    const failed = lines.map(line => line.replace('"exit_code":0', '"exit_code":1'));
-    expect(coverageAuditReadEvidence(codexHostTranscript(failed, '/w', ''), { cwd: '/w', source, tests })).toEqual({ sourceRead: false, testsRead: false });
+    // A command that failed is a failed tool result, never credited as a read.
+    const failed = codexHostTranscript(COMMANDS.map(line => line.replace('"exit_code":0', '"exit_code":1')), '/w', '');
+    expect(failed.find(event => event.type === 'user').message.content[0].is_error).toBe(true);
   });
 
   test('unwraps only a single well-formed bash -lc word', () => {

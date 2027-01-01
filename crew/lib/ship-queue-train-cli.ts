@@ -57,9 +57,8 @@ export const TRAIN_HELP = `  train build --prs <n>@<sha>[,...] [--order <n>,...]
                                            settles merging or green trains whose every PR is merged or closed on GitHub, and
                                            deletes screen/<pr>-* branches of merged or closed PRs
   ready --pr <n> --screen [--broad] | --no-screen [--dry-run] [--dispatch-ci <wf.yml[,…]> [--timeout <s>]]
-        [--base-red --fixer <pr> | --fixes-base-red <case,...> | --fixes-base-red-file <file>]
-                                           (trains with gates) --base-red: a conditional READY for a paused /ship, seated
-                                           only behind fixer <pr> at slot 1; --fixes-base-red: the fixer's READY,
+        [--fixes-base-red <case,...> | --fixes-base-red-file <file>]
+                                           (trains with gates) --fixes-base-red: the READY of a PR that fixes a red base,
                                            using the exact red= keys from the PREFIX: T0 verdict line
                                            (train policy) READY plus the screen choice, recorded as a receipt; a head whose
                                            screen run is RED is refused (QUEUE_SCREEN_RED). --dispatch-ci runs the named
@@ -210,7 +209,7 @@ export async function readyMain(ctx: QueueContext, args: string[], base: { pr: s
 
 export async function postMergeMain(ctx: QueueContext, args: string[]): Promise<number> {
   const sha = flag(args, '--post-merge');
-  if (!sha || !/^[0-9a-f]{40}$/.test(sha)) return usage('verify --post-merge needs the merged commit\'s full 40-hex SHA');
+  if (!sha || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha)) return usage('verify --post-merge needs the merged commit\'s full SHA (40 or 64 hex)');
   const timeoutSec = positive(flag(args, '--timeout'), 2700);
   if (!Number.isFinite(timeoutSec)) return usage('--timeout needs a positive number of seconds');
   const checks = flag(args, '--checks')?.split(',').map(s => s.trim()).filter(Boolean);

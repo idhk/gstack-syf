@@ -8,24 +8,19 @@
 #   MEDIUM — the destructive families below return "ask" (always overridable).
 # The families and their scratch exceptions follow GEVA-560's replay of
 # 254,322 agent commands (careful/SKILL.md lists them).
+# With --wipes-only (destructive_guard=wipes, the default of the every-session
+# hook) it denies only a wipe of a disk, the home folder, or a system or
+# personal folder, and asks only for a rule from the user's own
+# careful-patterns.txt. Everything else gets {}, a command it could not check
+# included. /careful and /guard never pass the flag.
 # The decision MUST be nested under hookSpecificOutput — Claude Code ignores a
 # top-level permissionDecision, which silently no-ops the warning.
 set -euo pipefail
+# A setting from outside (BASH_ENV) must not make capitals count as small letters.
+shopt -u nocasematch
 
-# Read stdin (JSON with tool_input)
-INPUT=$(cat)
-
-# Shared JSON helpers (extractor + encoder) — one copy for careful AND freeze.
-# See hook-extract.sh for the drift history that motivated the shared file.
-_HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=careful/bin/hook-extract.sh
-# bash treats `.` on a MISSING file as fatal non-interactively; a partial
-# install must degrade to an ASK (this is the ask-tier hook), never silence.
-_HOOK_HELPER="$_HOOK_DIR/hook-extract.sh"
-if [ ! -f "$_HOOK_HELPER" ] || ! . "$_HOOK_HELPER" 2>/dev/null; then
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"[careful] Hook helpers unavailable (broken install?) - cannot safety-check this command. Approve only if you know what it does."}}\n'
-  exit 0
-fi
+# Starting a program is what makes this hook slow, most of all on Windows
+# (#5930), so an ordinary command starts one: the awk that reads it.
 
 # The every-session hook wrapper (hosts/claude/hooks/destructive-guard-hook.ts)
 # parses the payload itself and passes --hook-fields-v1 with the parsed fields
@@ -33,12 +28,43 @@ fi
 # stdin, so this script does not start python3 to read the same JSON again.
 # The command text never goes in an argument, where any user could read it.
 # Only the flag makes the variable count, and it is unset here so nothing this
-# script starts inherits it. Stdin is always the JSON: fields that do not read
-# as a complete set (an older hook-extract.sh, a partial upgrade) leave the
-# JSON to be read as before.
+# script starts inherits it. Stdin is always the JSON, read only when the fields
+# do not read as a complete set (an older hook-extract.sh, a partial upgrade).
 _HOOK_FIELDS=""
-case "${1:-}" in --hook-fields-v1) _HOOK_FIELDS="${GSTACK_HOOK_FIELDS_V1:-}" ;; esac
+_WIPES=0
+for _arg in ${1+"$@"}; do
+  case "$_arg" in
+    --hook-fields-v1) _HOOK_FIELDS="${GSTACK_HOOK_FIELDS_V1:-}" ;;
+    --wipes-only) _WIPES=1 ;;
+  esac
+done
 unset GSTACK_HOOK_FIELDS_V1
+INPUT=""
+[ -n "$_HOOK_FIELDS" ] || INPUT=$(cat)
+
+# Shared JSON helpers (extractor + encoder) — one copy for careful AND freeze.
+# See hook-extract.sh for the drift history that motivated the shared file.
+case "${BASH_SOURCE[0]}" in
+  *\\*) _HOOK_DIR="" ;;
+  /*/*|[A-Za-z]:/*/*) _HOOK_DIR="${BASH_SOURCE[0]%/*}" ;;
+  *) _HOOK_DIR="" ;;
+esac
+[ -n "$_HOOK_DIR" ] || _HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=careful/bin/hook-extract.sh
+# bash treats `.` on a MISSING file as fatal non-interactively; a partial
+# install must degrade to an ASK (this is the ask-tier hook), never silence.
+_HOOK_HELPER="$_HOOK_DIR/hook-extract.sh"
+if [ ! -f "$_HOOK_DIR/shell-words.awk" ] || [ ! -f "$_HOOK_HELPER" ] || ! . "$_HOOK_HELPER" 2>/dev/null; then
+  if [ "$_WIPES" -eq 1 ]; then echo '{}'; exit 0; fi
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"[careful] Hook helpers unavailable (broken install?) - cannot safety-check this command. Approve only if you know what it does."}}\n'
+  exit 0
+fi
+
+# The answer when a command could not be checked: an ask, or with --wipes-only
+# nothing, so the command runs.
+_careful_unchecked() {
+  if [ "$_WIPES" -eq 1 ]; then echo '{}'; else gstack_hook_decision ask "$1"; fi
+}
 
 # Extract the "command" field value from tool_input with a real JSON parser.
 #
@@ -72,12 +98,14 @@ if command -v gstack_hook_extract_tool >/dev/null 2>&1; then
     GSTACK_HOOK_FRAMED=0
   fi
   if [ "$EXTRACT_RC" -ne 0 ]; then
+    [ -z "$_HOOK_FIELDS" ] || INPUT=$(cat) || exit 1
     gstack_hook_extract_tool "$INPUT" command
     EXTRACT_RC=$?
   fi
   TOOL_NAME="$GSTACK_HOOK_TOOL"
   CMD="$GSTACK_HOOK_VALUE"
 else
+  [ -z "$_HOOK_FIELDS" ] || INPUT=$(cat) || exit 1
   CMD=$(gstack_hook_extract_field "$INPUT" command)
   EXTRACT_RC=$?
 fi
@@ -85,7 +113,7 @@ set -e
 
 # No parser available, or the payload is not parseable JSON. Fail closed.
 if [ "$EXTRACT_RC" -ne 0 ] && [ -n "$INPUT" ]; then
-  gstack_hook_decision ask "[careful] Could not parse the tool payload to safety-check this command. Approve only if you know what it does."
+  _careful_unchecked "[careful] Could not parse the tool payload to safety-check this command. Approve only if you know what it does."
   exit 0
 fi
 
@@ -97,10 +125,35 @@ fi
 
 # A bug in the checks below (set -e stopping on an unexpected status) must
 # fail toward an ask, never toward silence, which Claude Code reads as allow.
-trap '_careful_rc=$?; if [ "$_careful_rc" -ne 0 ]; then gstack_hook_decision ask "[careful] The destructive-command check failed on this command (exit $_careful_rc), so it could not be checked. Approve only if you know what it does."; exit 0; fi' EXIT
+trap '_careful_rc=$?; if [ "$_careful_rc" -ne 0 ]; then _careful_unchecked "[careful] The destructive-command check failed on this command (exit $_careful_rc), so it could not be checked. Approve only if you know what it does."; exit 0; fi' EXIT
+
+# _careful_lower TEXT — leaves TEXT in lowercase in _LOWER, without the newlines
+# at its end, which $( ) drops too. tr does it where bash cannot: bash 3.2 when
+# there is a capital, and text that is not ASCII on a system whose tr also knows
+# other letters (macOS). A tr that fails stops here, so the trap above asks.
+_careful_bash_lower() {
+  local LC_ALL=C
+  case "$1" in
+    *[![:ascii:]]*) case "${OSTYPE:-}" in linux*|msys*|cygwin*) ;; *) return 1 ;; esac ;;
+  esac
+  case "$1" in
+    *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) [ "${BASH_VERSINFO[0]}" -ge 4 ] || return 1; _LOWER="${1,,}" ;;
+    *) _LOWER="$1" ;;
+  esac
+}
+_careful_lower() {
+  _careful_bash_lower "$1" || _LOWER=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]') || return
+  case "$_LOWER" in *$'\n') _LOWER="${_LOWER%"${_LOWER##*[!$'\n']}"}" ;; esac
+}
+
+# --wipes-only reads ${IFS} as the space it stands for; the tripwire below asks.
+if [ "$_WIPES" -eq 1 ]; then
+  case "$CMD" in *IFS*) for _v in '${IFS}' '$IFS'; do CMD="${CMD//"$_v"/ }"; done ;; esac
+fi
 
 # Normalize: lowercase for case-insensitive SQL matching
-CMD_LOWER=$(printf '%s' "$CMD" | tr '[:upper:]' '[:lower:]')
+_careful_lower "$CMD"
+CMD_LOWER="$_LOWER"
 
 # --- Shell-obfuscation tripwire ---
 # Every check below inspects the command as a STRING, but bash executes what the
@@ -114,7 +167,13 @@ CMD_LOWER=$(printf '%s' "$CMD" | tr '[:upper:]' '[:lower:]')
 # shell. Rather than try to out-parse bash, treat these splitting/decoding
 # primitives as a reason to ask: they are vanishingly rare in commands a human
 # actually means to run unattended.
-if grep -qE '\$\{IFS\}|\$IFS|\$\(echo[^)]*base64[^)]*\)|base64[[:space:]]+(-d|--decode)[^|]*\|[[:space:]]*(sh|bash)' <<< "$CMD" 2>/dev/null; then
+_RX_OBFUSCATED='[$][{]IFS[}]|[$]IFS|[$][(]echo[^)]*base64[^)]*[)]|base64[[:space:]]+(-d|--decode)[^|'$'\n'']*[|][[:space:]]*(sh|bash)'
+if [ "$_WIPES" -eq 0 ] && case "$CMD" in *IFS*|*base64*) [[ $CMD =~ $_RX_OBFUSCATED ]] ;; *) false ;; esac; then
+  # Stopping here means the rest was not read, a force-push to main included.
+  if [ "${GSTACK_GUARD_RECOVERY:-0}" = 1 ]; then
+    gstack_hook_decision ask "[careful] The destructive-command check failed on this command (Bun is not on PATH, and shell obfuscation, IFS word-splitting or base64-to-shell, hides what it does), so it could not be checked. Approve only if you know what it does."
+    exit 0
+  fi
   gstack_hook_decision ask "[careful] Shell obfuscation detected (IFS word-splitting or base64-to-shell). Read the command carefully before approving."
   exit 0
 fi
@@ -133,22 +192,51 @@ PATTERN=""
 CMD_MEDIUM="$CMD"
 CMD_MEDIUM_LOWER="$CMD_LOWER"
 _MASK_AWK="$_HOOK_DIR/mask-commit-message.awk"
-case "$CMD" in *git*commit*|*gh*) _MAYBE_COMMIT=1 ;; *) _MAYBE_COMMIT=0 ;; esac
+# Without a quote after one of the flags it reads, it has nothing to mask.
+case "$CMD" in
+  *git*commit*-*m*[\'\"]*|*gh*issue*-*[tb]*[\'\"]*|*gh*pr*-*[tb]*[\'\"]*) _MAYBE_COMMIT=1 ;;
+  *) _MAYBE_COMMIT=0 ;;
+esac
 if [ "$_MAYBE_COMMIT" -eq 1 ] && [ -f "$_MASK_AWK" ]; then
   if _cmd_masked=$(printf '%s' "$CMD" | awk -f "$_MASK_AWK" 2>/dev/null); then
     CMD_MEDIUM="$_cmd_masked"
-    CMD_MEDIUM_LOWER=$(printf '%s' "$CMD_MEDIUM" | tr '[:upper:]' '[:lower:]')
+    _careful_lower "$CMD_MEDIUM"
+    CMD_MEDIUM_LOWER="$_LOWER"
+  fi
+fi
+
+# --- Search patterns (#5700) ---
+# grep 'rm -rf ~' notes.md only looks for that text. mask-search-pattern.awk
+# replaces the quoted pattern of a search with '' when every program on the line
+# is a plain read, and otherwise fails, which leaves the command as it is. SQL
+# and the project's own patterns still read the text that is searched for.
+# PowerShell quotes differently, and Codex on Windows runs it as Bash.
+CMD_SEARCHED="$CMD_MEDIUM"
+CMD_SEARCHED_LOWER="$CMD_MEDIUM_LOWER"
+# It needs a search program as a word of its own with a quote after it.
+_RX_SEARCH="(^|[[:space:];|&])([ef]?grep|rg)[[:space:]>&].*[\"']"
+_MAYBE_SEARCH=0
+case "$CMD_MEDIUM" in *grep*[\'\"]*|*rg*[\'\"]*) if [[ $CMD_MEDIUM =~ $_RX_SEARCH ]]; then _MAYBE_SEARCH=1; fi ;; esac
+if [ "$TOOL_NAME" = PowerShell ] || { [ "${GSTACK_HOOK_IS_WINDOWS:-0}" = 1 ] && [ "${GSTACK_HOOK_HOST:-}" = codex ]; }; then _MAYBE_SEARCH=0; fi
+if [ "$_MAYBE_SEARCH" -eq 1 ] && [ -f "$_HOOK_DIR/mask-search-pattern.awk" ]; then
+  if _cmd_masked=$(printf '%s' "$CMD_MEDIUM" | LC_ALL=C awk -f "$_HOOK_DIR/mask-search-pattern.awk" 2>/dev/null) && [ -n "$_cmd_masked" ]; then
+    CMD_MEDIUM="$_cmd_masked"
+    _careful_lower "$CMD_MEDIUM"
+    CMD_MEDIUM_LOWER="$_LOWER"
   fi
 fi
 
 # --- Statement scan (GEVA-560) ---
-# The command is cut into statements at ; & | ( ) backtick and newline, and
-# each statement into words (one layer of quotes stripped, nothing expanded).
+# shell-words.awk gives the command twice. First as text, cut into statements at
+# ; & | ( ) backtick and newline, and each statement here into words (one layer
+# of quotes stripped, nothing expanded): that also reads what a quoted string
+# holds. Then as the shell reads it, which _careful_read hands to the same
+# checks. A command stops when either reading asks.
 # Every rm, git, find, rsync, shred and unlink word starts an invocation whose
 # arguments are the rest of its statement, wherever it sits: after sudo,
 # xargs, bash -c '...' or another command. Builtins only (bash 3.2) apart from
-# one awk call that cuts the statements, and git, which runs only after a force-push or a discard of uncommitted
-# work has already matched.
+# that awk call, and git, which runs only after a force-push or a discard of
+# uncommitted work has already matched.
 _NL=$'\n'
 _BT='`'
 _NS="[^;&|${_NL}]*"
@@ -161,6 +249,7 @@ _RX_ROOT="^(/+|/+\*|${_RX_HOME}(/+|/+\*)?|/(usr|etc|var|home|opt|bin|sbin|lib|li
 
 # A device node under /dev, and a system folder a cd can lead a relative delete into.
 _RX_DEV_NODE='^/dev/(sd|nvme|hd|vd|xvd|mmcblk|loop|disk|rdisk|md|dm-|nbd|sr|mapper/|sg[0-9]|zram[0-9]|ram[0-9]|mtd|ubi)'
+_RX_DISK_DEV='^/dev/(sd|nvme|disk|rdisk|hd|vd|xvd|mmcblk|mapper/|dm-|md[0-9])'
 _RX_SYSDIR='^/(etc|usr|boot|bin|sbin|lib|lib32|lib64|root|opt|var/(lib|log|db|spool)|System|Library|private/etc)/'
 _CAREFUL_CWD="${GSTACK_HOOK_CWD:-}"
 [ -n "$_CAREFUL_CWD" ] || _CAREFUL_CWD="$PWD"
@@ -169,6 +258,13 @@ if command -v gstack_hook_normalize_path >/dev/null 2>&1; then
   _CAREFUL_CWD="$GSTACK_HOOK_PATH"
 fi
 _CAREFUL_CWD="${_CAREFUL_CWD%/}"
+# The repository the session's folder is in, unless it holds the home folder:
+# a cd to its top, or a path built from it, still leads to the project.
+_CAREFUL_REPO="$_CAREFUL_CWD"
+while [ -n "$_CAREFUL_REPO" ] && [ ! -e "$_CAREFUL_REPO/.git" ]; do
+  case "$_CAREFUL_REPO" in /*) _CAREFUL_REPO="${_CAREFUL_REPO%/*}" ;; *) _CAREFUL_REPO="" ;; esac
+done
+case "${HOME:-/}/" in "$_CAREFUL_REPO"/*) _CAREFUL_REPO="" ;; esac
 
 _TMPVARS=" "
 _SCRATCH_VAR_OK=" "
@@ -189,6 +285,12 @@ _HI_DISK=0
 _RM_UNSAFE=0
 _OUTSIDE=0
 _PUSH_DENY=""
+_PUSH_SEEN=""
+_READ_TEXT=""
+_READ_FAILED=0
+_READ_ASKS_RM=0
+_READ_ASKS_PUSH=0
+_PUSH_UNREAD=0
 _PUSH_FORCE=0
 _PUSH_DELETE=0
 _HIST=0
@@ -1010,8 +1112,25 @@ _careful_cd() {
   return 0
 }
 
+# For --wipes-only: a path that is /, the home folder, or a system or personal
+# folder, also when it is written from another folder (cd ~ && rm -rf *). In a
+# find with no test on what it deletes ($all), PATH/{} is all of PATH.
+_careful_is_root() {
+  local t="$1" h="${HOME:-}"
+  [ "$all" -eq 0 ] || t="${t%/\{\}}"
+  [[ $t =~ $_RX_ROOT ]] && return 0
+  _careful_join_dir "$_CUR_DIR" "$t"
+  _careful_fold
+  h="${h%/}"
+  case "$_D" in
+    '') return 1 ;;
+    "$h"|"$h"/*) [ -z "$h" ] || _D="~${_D#"$h"}" ;;
+  esac
+  [[ $_D =~ $_RX_ROOT ]]
+}
+
 _careful_rm() {
-  local k="$1" t rec=0 late=0 nt=0 first=1 q="" cp=1 plain=1
+  local k="$1" t rec=0 late=0 nt=0 first=1 q="" cp=1 plain=1 all=0 listed=" "
   local tg=()
   # rm opening a quoted string (trap 'rm -rf "$T"' EXIT) ends where it closes.
   case "${RW[$((k - 1))]}" in \'*) q="'" ;; \"*) q='"' ;; esac
@@ -1035,11 +1154,21 @@ _careful_rm() {
     esac
     case "$t" in
       --recursive) late=1; [ "$rec" -eq 2 ] || rec=1 ;;
+      --all|--by=rimraf) all=1 ;;
+      --listed) listed="$listed$((nt - 1)) " ;;
       -*) case "${t#-}" in *[!a-zA-Z]*|'') ;; *[rR]*) late=1; [ "$rec" -eq 2 ] || rec=1 ;; esac ;;
       [0-9]'>'*|[0-9]'<'*|'>'*|'<'*) ;;
       *) tg[$nt]="$t"; nt=$((nt + 1)) ;;
     esac
   done
+  if [ "$_WIPES" -eq 1 ]; then
+    k=0
+    while [ "$k" -lt "$nt" ] && [ "$late$all" != 00 ]; do
+      case "$listed" in *" $k "*) ;; *) if _careful_is_root "${tg[$k]}"; then _HI_RM_ROOT=1; fi ;; esac
+      k=$((k + 1))
+    done
+    return 0
+  fi
   if [ "$rec" -eq 1 ] && [ "$nt" -eq 0 ]; then _RM_UNSAFE=1; fi
   k=0
   while [ "$k" -lt "$nt" ]; do
@@ -1060,6 +1189,14 @@ _careful_rm() {
 _careful_del() {
   [ "$_OUTSIDE" -eq 0 ] || return 0
   local tool="$1" k="$2" t last="" del=0 dry=0 act=0 stop=0 hit=0 lead=1
+  if [ "$_WIPES" -eq 1 ]; then
+    [ "$tool" = shred ] || return 0
+    while [ "$k" -lt "$n" ]; do
+      _careful_squash "${T[$k]}"; k=$((k + 1))
+      if [[ $_SQ =~ $_RX_DISK_DEV ]]; then _HI_DISK=1; fi
+    done
+    return 0
+  fi
   while [ "$k" -lt "$n" ]; do
     t="${T[$k]}"; k=$((k + 1))
     [ -n "$t" ] || continue
@@ -1163,9 +1300,15 @@ _careful_default_branch() {
 }
 
 # A forced push (not --force-with-lease alone) that lands on main, master or
-# the default branch, named or as the current branch.
+# the default branch, named or as the current branch. The default branch is read
+# from what this checkout knows, so a push that is not denied may still hit it.
+# bin/gstack-guard-fallback.sh, whose sessions blocked every command before,
+# sets GSTACK_GUARD_RECOVERY=1 to count that as not checked.
 _careful_push_default() {
   local j=0 r hit="" def cur="" bare=0
+  r="$dir|$all|${refs[*]:-}"
+  case "$_PUSH_SEEN" in *"$_NL$r$_NL"*) return 0 ;; esac
+  _PUSH_SEEN="$_PUSH_SEEN$_NL$r$_NL"
   [ "$nr" -gt 0 ] || bare=1
   while [ "$j" -lt "$nr" ]; do
     r="${refs[$j]}"; j=$((j + 1))
@@ -1188,7 +1331,7 @@ _careful_push_default() {
       if [ -n "$cur" ] && { [ "$cur" = main ] || [ "$cur" = master ] || [ "$cur" = "$def" ]; }; then hit="$cur"; fi
     fi
   fi
-  [ -z "$hit" ] || _PUSH_DENY="$hit"
+  if [ -n "$hit" ]; then _PUSH_DENY="$hit"; elif [ "${GSTACK_GUARD_RECOVERY:-0}" = 1 ]; then _PUSH_UNREAD=1; fi
   return 0
 }
 
@@ -1268,6 +1411,40 @@ _careful_push_scan() {
   return 0
 }
 
+# One command of the second reading: its folder, its kind and its words.
+_careful_read() {
+  local IFS=$'\037' t p
+  T=( $1 )
+  IFS=$' \t\n'
+  n=${#T[@]}
+  _CUR_DIR="${T[0]}"; _CD_SEEN=0; _SCRATCH=0; T[0]=env
+  RW=( "${T[@]}" )
+  _GIT_SUB=-1
+  local root="$_HI_RM_ROOT" push="$_PUSH_DENY"
+  case "${T[1]%\?}" in
+    rm) _careful_rm 2 ;;
+    git) _careful_git 2 ;;
+    wipefs) _careful_wipefs 2 ;;
+    disk) _HI_DISK=1 ;;
+    text) _READ_TEXT="$_READ_TEXT$_NL${T[2]}" ;;
+    empty)
+      for t in "${T[@]:2}"; do
+        case "$t" in '~'|'~/'*) p="${HOME:-}${t#\~}" ;; /*) p="$t" ;; *) continue ;; esac
+        case "$p" in *[*?[%{]*) ;; *) [ -s "$p" ] || continue ;; esac
+        if _careful_outside "$t"; then _OUTSIDE=1; fi
+      done ;;
+  esac
+  # A path or branch that was worked out keeps the ask the text already got: a
+  # deny can't be approved, and the working out can be wrong. --wipes-only has
+  # no ask to keep, so there a wipe that was worked out is denied.
+  case "${T[1]}" in *'?')
+    [ "$_WIPES" -eq 0 ] || return 0
+    if [ "$_READ_ASKS_RM" -eq 1 ] && [ "$_HI_RM_ROOT" != "$root" ]; then _HI_RM_ROOT="$root"; _RM_UNSAFE=1; fi
+    if [ "$_READ_ASKS_PUSH" -eq 1 ] && [ "$_PUSH_DENY" != "$push" ]; then _PUSH_DENY="$push"; _PUSH_FORCE=1; fi ;;
+  esac
+  return 0
+}
+
 # Queue a check that asks only when the tree really holds work the command
 # would discard (tracked changes, or what git clean -n lists). An unknown
 # tree (after a cd, --work-tree, a $ or backtick argument) asks without git.
@@ -1277,6 +1454,11 @@ _careful_pend() {
   for x in ${1+"$@"}; do case "$x" in *'$'*|*'`'*) d="" ;; esac; done
   [ "$wt" -eq 0 ] || d=""
   [ "$_STASH_POP" -eq 0 ] || d=""
+  x=0
+  while [ "$x" -lt "$_PEND_N" ]; do
+    if [ "${_PEND_KIND[$x]}|${_PEND_DIR[$x]}|${_PEND_ARGS[$x]}" = "$kind|$d|${*:-}" ]; then return 0; fi
+    x=$((x + 1))
+  done
   _PEND_KIND[$_PEND_N]="$kind"
   _PEND_NAME[$_PEND_N]="$name"
   _PEND_DIR[$_PEND_N]="$d"
@@ -1401,6 +1583,7 @@ _careful_git() {
     if [ -n "${T[$k]}" ]; then a[$na]="${T[$k]}"; na=$((na + 1)); fi
     k=$((k + 1))
   done
+  [ "$_WIPES" -eq 0 ] || return 0
   case "$sub" in
     push) _careful_push ;;
     reset|checkout|switch|restore|clean|stash|worktree) [ "$_CD_SEEN" -eq 0 ] || dir=""; _careful_git_lose ;;
@@ -1431,19 +1614,22 @@ _careful_pop() {
   return 0
 }
 _careful_scan() {
-  local s seg t i n bt=0 track=0
-  s=$(printf '%s\n' "$CMD_MEDIUM" | awk '{ gsub(/[0-9]*>&|<&|&>/, ">"); gsub(/[|][|]/, "\n\005\n"); gsub(/&&/, "\n\004\n"); gsub(/[|]/, "\n\006\n"); gsub(/[;&]/, "\n\005\n"); gsub(/[(]/, "\n\001\n"); gsub(/[)]/, "\n\002\n"); gsub(/`/, "\n\003\n"); print; print "\005" }' 2>/dev/null) || s="$CMD_MEDIUM"
+  local s seg t i n bt=0 track=0 read=0
+  s=$(printf '%s\n' "$CMD_MEDIUM" | CAREFUL_CWD="$_CAREFUL_CWD" CAREFUL_REPO="$_CAREFUL_REPO" LC_ALL=C awk -f "$_HOOK_DIR/shell-words.awk" 2>/dev/null) || _READ_FAILED=1
   local IFS="$_NL"
   set -f
   local segs=( $s )
   IFS=$' \t\n'
   case "$CMD_MEDIUM" in *cd*|*pushd*|*popd*) track=1 ;; esac
   for seg in ${segs[@]+"${segs[@]}"}; do
+    [ "$seg" != $'\007' ] || break
     set -- $seg
     case "${1:-rm}" in rm|unlink|/bin/rm|/usr/bin/rm|/bin/unlink|/usr/bin/unlink|$'\004'|$'\005') ;; *) _WT_SOLO=0; break ;; esac
   done
   # for over the whole array: indexing it is linear per access on bash 3.2.
   for seg in ${segs[@]+"${segs[@]}"}; do
+    if [ "$read" -eq 1 ]; then _careful_read "$seg"; continue; fi
+    if [ "$seg" = $'\007' ]; then read=1; _READ_ASKS_RM="$_RM_UNSAFE"; _READ_ASKS_PUSH="$_PUSH_FORCE"; continue; fi
     # With no cd, pushd or popd anywhere, the separators change no folder state.
     if [ "$track" -eq 0 ]; then case "$seg" in $'\001'|$'\002'|$'\003'|$'\004'|$'\005'|$'\006') continue ;; esac; fi
     case "$seg" in
@@ -1541,6 +1727,11 @@ _careful_pending() {
 
 _careful_find_tmpvars
 _careful_scan
+if [ -n "$_READ_TEXT" ]; then
+  CMD_MEDIUM="$CMD_MEDIUM$_READ_TEXT"
+  _careful_lower "$CMD_MEDIUM"
+  CMD_MEDIUM_LOWER="$_LOWER"
+fi
 
 # --- HIGH tier: hard deny (best-effort advisory hard-stop, NOT a policy boundary) ---
 # In any command shape: a recursive delete of /, the home folder, a top-level
@@ -1549,7 +1740,14 @@ _careful_scan
 # format or wipe of a whole disk. curl|sh stays allowed: hard-denying it would
 # block legitimate installer flows, including gstack's own setup pattern.
 _careful_deny() {
-  gstack_hook_decision deny "[careful][HIGH] $2"
+  local why="[careful][HIGH] $2"
+  if [ "$_WIPES" -eq 1 ]; then
+    case "$1" in
+      high_disk) why="[gstack] Refused: this would erase, format or overwrite a whole disk, and nobody can bring that back. If the user wants that, they can run the command in their own terminal." ;;
+      *) why="[gstack] Refused: this would delete the home folder or a whole system or personal folder, and nobody can bring that back. If something inside it was meant, name that path. If the user wants all of it gone, they can run the command in their own terminal." ;;
+    esac
+  fi
+  gstack_hook_decision deny "$why"
   exit 0
 }
 _RX_DISK="(^|[[:space:];&|(])dd[[:space:]]+(${_NS}[[:space:]])?of=/dev/(sd|nvme|disk|rdisk|hd|vd|xvd|mmcblk)|(^|[[:space:];&|(])mkfs(\.[[:alnum:]_]+)?[[:space:]]+${_NS}/dev/(sd|nvme|disk|hd|vd|xvd|mmcblk)|>[[:space:]]*/dev/(sd|nvme|disk|hd|vd|xvd)[a-z0-9]*|diskutil[[:space:]]+(erase|zeroDisk|secureErase)"
@@ -1580,7 +1778,9 @@ case "$CMD_MEDIUM" in
     # Every redirect written into /dev/ is read with no limit; past 64 folders
     # to look up on disk the scan stops and the command asks.
     if [[ $CMD_MEDIUM =~ $_RX_DISK_REDIR_ANY ]]; then
-      _rest=$(printf '%s\n' "$CMD_MEDIUM" | tr -d "\"'" | LC_ALL=C grep -oE "$_RX_DISK_REDIR" | LC_ALL=C sort -u) || _rest=""
+      # A tr that fails is not "no redirect": the trap asks.
+      _rest=$(printf '%s\n' "$CMD_MEDIUM" | tr -d "\"'") || exit 1
+      _rest=$(printf '%s\n' "$_rest" | LC_ALL=C grep -oE "$_RX_DISK_REDIR" | LC_ALL=C sort -u) || _rest=""
     fi
     _RX_DEV_LINE=$'(^|\n)>[|]?[[:space:]]*/dev/'
     if [[ $_rest =~ $_RX_DEV_LINE ]]; then _HI_REDIR=1; fi
@@ -1606,8 +1806,17 @@ esac
 if [ "$_HI_DISK" -eq 1 ] || [ "$_WIPEFS_HI" -eq 1 ] || [ "$_HI_REDIR" -eq 1 ] || [[ $CMD_MEDIUM =~ $_RX_DISK ]]; then
   _careful_deny high_disk "Writing to, formatting or wiping a whole disk is blocked by gstack's destructive-command check. If the user truly means it, they run it themselves."
 fi
-if [ "$_REDIR_OVER" -eq 1 ]; then
+if [ "$_WIPES" -eq 0 ] && [ "$_REDIR_OVER" -eq 1 ]; then
   gstack_hook_decision ask "[careful] This command writes to more than 64 folders under disk-like names, more than the destructive-command check looks up, so it could not be fully checked. Approve only if you know what it does."
+  exit 0
+fi
+if [ "$_PUSH_UNREAD" -eq 1 ]; then
+  gstack_hook_decision ask "[careful] The destructive-command check failed on this command (Bun is not on PATH, and this force-push may hit the default branch), so it could not be checked. Use --force-with-lease on a feature branch. Approve only if you know what it does."
+  exit 0
+fi
+
+if [ "$_WIPES" -eq 0 ] && [ "$_READ_FAILED" -eq 1 ]; then
+  gstack_hook_decision ask "[careful] The destructive-command check failed on this command (it could not be read in full), so it could not be checked. Approve only if you know what it does."
   exit 0
 fi
 
@@ -1623,22 +1832,20 @@ fi
 #     ENDS in a whitelisted suffix (`rm -rf $(./wipe-all)/node_modules`)
 #     cannot ride the whitelist. Plain $VAR expansion (no parenthesis) is
 #     still allowed.
-#   - multi-line commands never ride the whitelist: grep matches the anchored
-#     shape against EACH line, so `rm -rf /\nrm -rf node_modules` would be
-#     allowed by its second line. With the JSON-parser extraction the \n in
-#     the payload is a real newline (the old grep extractor kept it as two
-#     literal characters, which broke the anchored match by accident).
+#   - multi-line commands never ride the whitelist, because
+#     `rm -rf /\nrm -rf node_modules` is two commands.
 case "$CMD" in
   *$'\n'*) : ;; # multi-line: fall through to the destructive checks
   *..*) : ;; # a path climbing out with .. is never build output here
   *,*) : ;; # comma-joined args (PowerShell arrays, brace lists) may delete non-build paths
-  *rm*)
+  rm*|[[:space:]]*rm*)
     # A target may also sit in one pair of quotes when nothing inside them
     # differs from its unquoted spelling (#4628: rm -rf "/home/me/app/dist").
     _RX_BUILD_NAMES='(node_modules|\.next|dist|__pycache__|\.cache|build|\.turbo|coverage)'
     _RX_BUILD_Q="([A-Za-z0-9_./@+:%=-]*/)?${_RX_BUILD_NAMES}"
     _RX_BUILD_T="(([^[:space:];&|#(${_BT},\"']*/)?${_RX_BUILD_NAMES}|\"${_RX_BUILD_Q}\"|'${_RX_BUILD_Q}')"
-    if grep -qE "^[[:space:]]*rm[[:space:]]+(-[a-zA-Z]*[rR][a-zA-Z]*[[:space:]]+|--recursive[[:space:]]+)${_RX_BUILD_T}([[:space:]]+${_RX_BUILD_T})*[[:space:]]*\$" <<< "$CMD" 2>/dev/null; then
+    _RX_BUILD_RM="^[[:space:]]*rm[[:space:]]+(-[a-zA-Z]*[rR][a-zA-Z]*[[:space:]]+|--recursive[[:space:]]+)${_RX_BUILD_T}([[:space:]]+${_RX_BUILD_T})*[[:space:]]*\$"
+    if [[ $CMD =~ $_RX_BUILD_RM ]]; then
       echo '{}'
       exit 0
     fi
@@ -1768,6 +1975,84 @@ _careful_ps_rule_matches() {
   return 1
 }
 
+# --- Additive project patterns ---
+# Config can only ADD warn rules, never remove or weaken a baseline family:
+# these files are consulted AFTER the hardcoded checks and only when none of
+# them matched, so no file content can suppress a baseline warning. One POSIX
+# ERE per line; blank lines and #-comments skipped; an invalid regex is
+# skipped (never fatal — the hook must not break on a typo in config).
+_careful_project_rules() {
+  # Same state root the writer (/careful via gstack-paths) uses — see
+  # gstack_hook_state_root in hook-extract.sh (#1459 class).
+  if command -v gstack_state_root_select >/dev/null 2>&1; then
+    gstack_state_root_select
+    _GSTACK_HOME_DIR="$_gstack_sr_root"
+  elif command -v gstack_hook_state_root >/dev/null 2>&1; then
+    _GSTACK_HOME_DIR="$(gstack_hook_state_root; printf x)"; _GSTACK_HOME_DIR="${_GSTACK_HOME_DIR%x}"
+  else
+    # Older hook-extract.sh (partial upgrade): the plain chain beats dying
+    # under set -e with no decision JSON — rules under $HOME/.gstack still load.
+    _GSTACK_HOME_DIR="${GSTACK_HOME:-$HOME/.gstack}"
+  fi
+  _PATTERN_FILES="$_GSTACK_HOME_DIR/careful-patterns.txt"
+  # Short-circuit: resolving the project slug costs a subprocess + git call on
+  # EVERY Bash command while /careful is active — only pay it when some
+  # per-project pattern file actually exists anywhere.
+  # A linked folder is skipped, and one whose name starts with a dot is not.
+  _ANY_PROJ_PAT=""
+  _PROJ="$_GSTACK_HOME_DIR/projects"
+  if [ -d "$_PROJ" ] && [ ! -L "$_PROJ" ]; then
+    set +f; shopt -u failglob; unset GLOBIGNORE
+    for _PF in "$_PROJ" "$_PROJ"/* "$_PROJ"/.[!.]* "$_PROJ"/..?*; do
+      [ -L "$_PF" ] && continue
+      if [ -e "$_PF/careful-patterns.txt" ] || [ -L "$_PF/careful-patterns.txt" ]; then _ANY_PROJ_PAT=1; break; fi
+    done
+  fi
+  if [ -n "$_ANY_PROJ_PAT" ]; then
+    eval "$("$_HOOK_DIR/../../bin/gstack-slug" 2>/dev/null)" 2>/dev/null || true
+    if [ -n "${SLUG:-}" ]; then
+      _PATTERN_FILES="$_PATTERN_FILES
+$_GSTACK_HOME_DIR/projects/$SLUG/careful-patterns.txt"
+    fi
+  fi
+  while IFS= read -r _PF; do
+    [ -f "$_PF" ] || continue
+    while IFS= read -r _PAT || [ -n "$_PAT" ]; do
+      case "$_PAT" in ''|'#'*) continue ;; esac
+      # grep fails on an invalid ERE too, which skips the line.
+      if grep -qE -- "$_PAT" <<< "$CMD_SEARCHED" 2>/dev/null; then
+        WARN="Project rule matched: $_PAT"
+        PATTERN="project_rule"
+        break
+      fi
+    done < "$_PF"
+    [ -n "$WARN" ] && break
+  done <<EOF_PATTERN_FILES
+$_PATTERN_FILES
+EOF_PATTERN_FILES
+  return 0
+}
+
+# With --wipes-only a rule in the table below counts only when it wipes a disk,
+# or when one statement deletes a drive, the home folder, or a system or
+# personal folder. RULE and TEXT are the pattern that matched and what it read.
+_RX_WIN_HOME='(~|[$]home|[$][{]home[}]|([$]env:|%)userprofile%?|[a-z]:[\\/]+users([\\/]+[^][:space:]\\/"'"'"']+)?)'
+_RX_WIN_ROOT="(^|[[:space:]\"'=,:(])(${_RX_WIN_HOME}([\\\\/]+(documents|desktop|downloads|pictures|music|videos|\.ssh|\.config|\.aws|\.gnupg|\.kube|appdata))?|([$]env:|%)(systemdrive|systemroot|windir|programfiles|programdata)%?|[a-z]:([\\\\/]+(windows|programdata|program files( \(x86\))?))?|/(usr|etc|var|home|opt|bin|sbin|lib|boot|root|users|library|applications|system)?)([\\\\/]+[*]?)?([[:space:]\"',;|&)}]|\$)"
+_careful_win_wipe() {
+  local rest="$2" stmt
+  case "$PATTERN" in
+    ps_format_volume|ps_clear_disk) return 0 ;;
+    ps_remove_item|cmd_rd_s|cmd_del_s|ps_dotnet_delete) ;;
+    *) return 1 ;;
+  esac
+  while [ -n "$rest" ]; do
+    stmt="${rest%%[;|&$_NL]*}"
+    rest="${rest#"$stmt"}"; rest="${rest#?}"
+    if [[ $stmt =~ $1 ]] && [[ $stmt =~ $_RX_WIN_ROOT ]]; then return 0; fi
+  done
+  return 1
+}
+
 # --- PowerShell and cmd table (#3067) ---
 # Runs on the PowerShell tool's command, and on the part of any command from a
 # nested `powershell`/`pwsh`/`cmd` launcher onward (`pwsh -c "..."`,
@@ -1876,6 +2161,7 @@ if [ -n "$_WIN_SCAN" ]; then
     _WRE="${_WIN_RULES[$((_WI + 1))]}"
     if [[ $_WIN_SCAN =~ $_WRE ]]; then
       PATTERN="${_WIN_RULES[$_WI]}"
+      if [ "$_WIPES" -eq 1 ] && ! _careful_win_wipe "$_WRE" "$_WIN_SCAN"; then _WI=$((_WI + 3)); continue; fi
       WARN="${_WIN_RULES[$((_WI + 2))]} (pattern: $PATTERN)"
       break
     fi
@@ -1938,6 +2224,7 @@ if [ -z "$WARN" ] && [ "$TOOL_NAME" != "PowerShell" ]; then
     while [ "$_WI" -lt "${#_PS_BASH_RULES[@]}" ]; do
       if _careful_ps_rule_matches "${_PS_BASH_RULES[$((_WI + 1))]}" "$_PS_SCAN" "$_PS_HAS_BT"; then
         PATTERN="${_PS_BASH_RULES[$_WI]}"
+        if [ "$_WIPES" -eq 1 ] && ! _careful_win_wipe "${_PS_BASH_RULES[$((_WI + 1))]}" "$_PS_SCAN"; then _WI=$((_WI + 3)); continue; fi
         WARN="${_PS_BASH_RULES[$((_WI + 2))]} (pattern: $PATTERN)"
         break
       fi
@@ -1980,6 +2267,7 @@ if [ -z "$WARN" ] && [ "$TOOL_NAME" != "PowerShell" ]; then
         while [ "$_WI" -lt "${#_PS_BASH_RULES[@]}" ]; do
           if _careful_ps_rule_matches "${_PS_BASH_RULES[$((_WI + 1))]}" "$_PS_SCAN" "$_PS_HAS_BT"; then
             PATTERN="${_PS_BASH_RULES[$_WI]}"
+            if [ "$_WIPES" -eq 1 ] && ! _careful_win_wipe "${_PS_BASH_RULES[$((_WI + 1))]}" "$_PS_SCAN"; then _WI=$((_WI + 3)); continue; fi
             WARN="${_PS_BASH_RULES[$((_WI + 2))]} (pattern: $PATTERN)"
             break
           fi
@@ -1988,6 +2276,16 @@ if [ -z "$WARN" ] && [ "$TOOL_NAME" != "PowerShell" ]; then
         ;;
     esac
   fi
+fi
+
+if [ "$_WIPES" -eq 1 ]; then
+  case "${WARN:+$PATTERN}" in
+    '') _careful_project_rules ;;
+    ps_format_volume|ps_clear_disk) _careful_deny high_disk "" ;;
+    *) _careful_deny high_rm_root "" ;;
+  esac
+  if [ -n "$WARN" ]; then gstack_hook_decision ask "[careful] $WARN"; else echo '{}'; fi
+  exit 0
 fi
 
 # rm -rf / rm -r / rm -R / rm --recursive with a target that is not scratch
@@ -1999,9 +2297,10 @@ fi
 
 # SQL DROP and TRUNCATE ask only when the command runs a SQL client or a
 # database call; the words in a grep pattern, a comment or a test file don't.
-_RX_SQL_CLIENT="(^|[[:space:];&|(\"'/])(psql|mysql|mysqlsh|mariadb|sqlite3|pgcli|usql|wrangler[[:space:]]+d1[[:space:]]+execute|turso[[:space:]]+db[[:space:]]+shell|invoke-sqlcmd|clickhouse(-client)?|duckdb|sqlcmd|snowsql|bq[[:space:]]+query|cockroach[[:space:]]+sql|mongosh|cqlsh|supabase[[:space:]]+db|prisma[[:space:]]+db[[:space:]]+execute|rails[[:space:]]+(db|dbconsole)|manage\.py[[:space:]]+dbshell)([^[:alnum:]_/]|\$)|\.(execute(script|many)?|query|exec|raw)[[:space:]]*[(]|executeraw|\.sql[[:space:]]*[(]|(^|[^[:alnum:]_])(sqlalchemy|pymysql)([^[:alnum:]_]|\$)|(^|[^[:alnum:]_])psycopg|(^|[^[:alnum:]_])sqlite3\.connect"
-_RX_DROP='drop[[:space:]]+(table|database)'
-if [ -z "$WARN" ] && [[ $CMD_MEDIUM_LOWER =~ $_RX_DROP ]] && [[ $CMD_MEDIUM_LOWER =~ $_RX_SQL_CLIENT ]]; then
+_RX_SQL_CLI="(^|[[:space:];&|(\"'/])(psql|pg:psql|mysql|mysqlsh|mycli|mariadb|sqlite3|pgcli|usql|wrangler[[:space:]]+d1[[:space:]]+execute|turso[[:space:]]+db[[:space:]]+shell|invoke-sqlcmd|clickhouse(-client)?|duckdb|sqlcmd|snowsql|bq[[:space:]]+query|cockroach[[:space:]]+sql|mongosh|cqlsh|supabase[[:space:]]+db|prisma[[:space:]]+db[[:space:]]+execute|rails[[:space:]]+(db|dbconsole)|manage\.py[[:space:]]+dbshell)([^[:alnum:]_/]|\$)"
+_RX_SQL_CLIENT="${_RX_SQL_CLI}|\.(execute(script|many)?|query|exec|raw)[[:space:]]*[(]|executeraw|\.sql[[:space:]]*[(]|(^|[^[:alnum:]_])(sqlalchemy|pymysql)([^[:alnum:]_]|\$)|(^|[^[:alnum:]_])psycopg|(^|[^[:alnum:]_])sqlite3\.connect"
+_RX_DROP='drop[[:space:]]+(table|database|partition|keyspace|owned)'
+if [ -z "$WARN" ] && [[ $CMD_SEARCHED_LOWER =~ $_RX_DROP ]] && [[ $CMD_SEARCHED_LOWER =~ $_RX_SQL_CLIENT ]]; then
   WARN="Destructive: SQL DROP detected. This permanently deletes database objects."
   PATTERN="drop_table"
 fi
@@ -2012,10 +2311,10 @@ _RX_TRUNC_ANY="(^|[^[:alnum:]_])truncate[[:space:]]+[[:alnum:]_.\"${_BT}]"
 # The SQL shape alone does not count inside a search (grep, rg, git grep) or
 # text printed with echo or printf that is not piped on to another command
 # (uses _careful_stmt_at and _careful_text_only defined above).
-if [ -z "$WARN" ] && case "$CMD_MEDIUM_LOWER" in *truncate*) true ;; *) false ;; esac; then
+if [ -z "$WARN" ] && case "$CMD_SEARCHED_LOWER" in *truncate*) true ;; *) false ;; esac; then
   _hit=0
-  if [[ $CMD_MEDIUM_LOWER =~ $_RX_TRUNC_ANY ]] && [[ $CMD_MEDIUM_LOWER =~ $_RX_SQL_CLIENT ]]; then _hit=1; fi
-  _rest="$CMD_MEDIUM_LOWER"
+  if [[ $CMD_SEARCHED_LOWER =~ $_RX_TRUNC_ANY ]] && [[ $CMD_SEARCHED_LOWER =~ $_RX_SQL_CLIENT ]]; then _hit=1; fi
+  _rest="$CMD_SEARCHED_LOWER"
   while [ "$_hit" -eq 0 ] && [[ $_rest =~ $_RX_TRUNC ]]; do
     _careful_stmt_at "${BASH_REMATCH[0]}" "$_rest"
     _careful_text_only "$_S" "$_R" || _hit=1
@@ -2025,6 +2324,38 @@ if [ -z "$WARN" ] && case "$CMD_MEDIUM_LOWER" in *truncate*) true ;; *) false ;;
     WARN="Destructive: SQL TRUNCATE detected. This deletes all rows from a table."
     PATTERN="truncate"
   fi
+fi
+
+# SQL DELETE asks with or without a WHERE: a WHERE shows neither that the rows
+# are safe to lose nor that anyone meant to lose them. With a SQL client in the
+# command, DELETE a, b FROM, DELETE t WHERE and MERGE ... THEN DELETE count too.
+# SQL that is only searched for or printed asks as well. A plain EXPLAIN plans
+# the delete without running it, so it does not.
+_SQL_B="(^|[^[:alnum:]_]|[\\\\][nrt])"
+_SQL_G="([[:space:]]|[\\\\][nrt]|/[*]([^*]|[*]+[^*/])*[*]+/|--[^${_NL}]*${_NL})+"
+_SQL_T="(%s|[]\"[:alnum:]_.\$\\\\{}@#[${_BT}-]+)"
+_SQL_MOD="((low_priority|quick|ignore|top[[:space:]]*[(][^()]*[)])${_SQL_G})*"
+_SQL_LIST="(${_SQL_T}([.][*])?([[:space:]]*,[[:space:]]*${_SQL_T}([.][*])?)*${_SQL_G})?"
+_RX_DELETE="${_SQL_B}delete${_SQL_G}from${_SQL_G}(only${_SQL_G})?${_SQL_T}((${_SQL_G}(as${_SQL_G})?[[:alnum:]_]+)?${_SQL_G}(where|using|returning|order|limit)([^[:alnum:]_]|\$)|[[:space:]]*(;|\"|'|[)]|\$))"
+_RX_DELETE_ANY="${_SQL_B}delete${_SQL_G}${_SQL_MOD}${_SQL_LIST}from${_SQL_G}${_SQL_T}|${_SQL_B}delete${_SQL_G}${_SQL_MOD}(${_SQL_T}${_SQL_G})?where([^[:alnum:]_]|\$)|${_SQL_B}then${_SQL_G}delete([^[:alnum:]_]|\$)|[\"'][[:space:]]*delete${_SQL_G}${_SQL_MOD}${_SQL_T}[[:space:]]*(;|\"|'|\$)"
+_RX_DELETE_BARE="(^|[\"';(${_NL}])[[:space:]]*delete${_SQL_G}${_SQL_MOD}${_SQL_T}[[:blank:]]*(;|\"|'|${_NL}|\$)"
+_RX_EXPLAIN="(^|[\"';(${_NL}]|[\\\\][nrt])[[:space:]]*explain(${_SQL_G}(query${_SQL_G}plan|plan${_SQL_G}for|verbose|extended|format[[:blank:]]*=[[:blank:]]*[a-z_]+))*${_SQL_G}\$"
+if [ -z "$WARN" ] && case "$CMD_SEARCHED_LOWER" in *delete*) true ;; *) false ;; esac; then
+  _rx="$_RX_DELETE"
+  if [[ $CMD_SEARCHED_LOWER =~ $_RX_SQL_CLIENT ]]; then _rx="$_RX_DELETE_ANY"; fi
+  if [[ $CMD_SEARCHED_LOWER =~ $_RX_SQL_CLI ]]; then _rx="$_rx|$_RX_DELETE_BARE"; fi
+  _rest="$CMD_SEARCHED_LOWER"; _n=0
+  while [[ $_rest =~ $_rx ]]; do
+    _m="${BASH_REMATCH[0]}"; _n=$((_n + 1))
+    _S="${_rest%%"$_m"*}"
+    _rest="${_rest:$((${#_S} + ${#_m}))}"
+    _S="$_S${_m%%delete*}"
+    [ "${#_S}" -gt 500 ] && _S="x${_S:$((${#_S} - 500))}"
+    if [ "$_n" -le 20 ] && [[ $_S =~ $_RX_EXPLAIN ]]; then continue; fi
+    WARN="Destructive: SQL DELETE detected. This deletes rows, and a WHERE clause does not make that safe or intended. Check which rows match and what depends on them."
+    PATTERN="sql_delete"
+    break
+  done
 fi
 
 # git push --force / -f / +refspec / --force-with-lease, read from the push's
@@ -2047,13 +2378,15 @@ if [ -z "$WARN" ] && [ -n "$_LOSE_NOW" ]; then _careful_git_warn "$_LOSE_NOW"; f
 if [ -z "$WARN" ] && [ "$_PEND_N" -gt 0 ]; then _careful_pending; fi
 
 # kubectl delete
-if [ -z "$WARN" ] && grep -qE 'kubectl\s+delete' <<< "$CMD_MEDIUM" 2>/dev/null; then
+_RX_KUBECTL='kubectl[[:space:]]+delete'
+if [ -z "$WARN" ] && [[ $CMD_MEDIUM =~ $_RX_KUBECTL ]]; then
   WARN="Destructive: kubectl delete removes Kubernetes resources. May impact production."
   PATTERN="kubectl_delete"
 fi
 
 # docker rm -f / docker system prune
-if [ -z "$WARN" ] && grep -qE 'docker\s+(rm\s+-f|system\s+prune)' <<< "$CMD_MEDIUM" 2>/dev/null; then
+_RX_DOCKER='docker[[:space:]]+(rm[[:space:]]+-f|system[[:space:]]+prune)'
+if [ -z "$WARN" ] && [[ $CMD_MEDIUM =~ $_RX_DOCKER ]]; then
   WARN="Destructive: Docker force-remove or prune. May delete running containers or cached images."
   PATTERN="docker_destructive"
 fi
@@ -2091,56 +2424,11 @@ done
 # find -exec rm, rsync --delete, shred, unlink), or through a variable that
 # may be unset.
 if [ -z "$WARN" ] && [ "$_OUTSIDE" -eq 1 ]; then
-  WARN="Destructive: deletes files outside this session's folder, or through a variable that may be empty."
+  WARN="Destructive: deletes or empties files outside this session's folder, or deletes through a variable that may be empty."
   PATTERN="delete_outside"
 fi
 
-# --- Additive project patterns ---
-# Config can only ADD warn rules, never remove or weaken a baseline family:
-# these files are consulted AFTER the hardcoded checks and only when none of
-# them matched, so no file content can suppress a baseline warning. One POSIX
-# ERE per line; blank lines and #-comments skipped; an invalid regex is
-# skipped (never fatal — the hook must not break on a typo in config).
-if [ -z "$WARN" ]; then
-  # Same state root the writer (/careful via gstack-paths) uses — see
-  # gstack_hook_state_root in hook-extract.sh (#1459 class).
-  if command -v gstack_hook_state_root >/dev/null 2>&1; then
-    _GSTACK_HOME_DIR="$(gstack_hook_state_root; printf x)"; _GSTACK_HOME_DIR="${_GSTACK_HOME_DIR%x}"
-  else
-    # Older hook-extract.sh (partial upgrade): the plain chain beats dying
-    # under set -e with no decision JSON — rules under $HOME/.gstack still load.
-    _GSTACK_HOME_DIR="${GSTACK_HOME:-$HOME/.gstack}"
-  fi
-  _PATTERN_FILES="$_GSTACK_HOME_DIR/careful-patterns.txt"
-  # Short-circuit: resolving the project slug costs a subprocess + git call on
-  # EVERY Bash command while /careful is active — only pay it when some
-  # per-project pattern file actually exists anywhere.
-  _ANY_PROJ_PAT=$(find "$_GSTACK_HOME_DIR/projects" -maxdepth 2 -name careful-patterns.txt -print -quit 2>/dev/null || true)
-  if [ -n "$_ANY_PROJ_PAT" ]; then
-    eval "$("$_HOOK_DIR/../../bin/gstack-slug" 2>/dev/null)" 2>/dev/null || true
-    if [ -n "${SLUG:-}" ]; then
-      _PATTERN_FILES="$_PATTERN_FILES
-$_GSTACK_HOME_DIR/projects/$SLUG/careful-patterns.txt"
-    fi
-  fi
-  while IFS= read -r _PF; do
-    [ -f "$_PF" ] || continue
-    while IFS= read -r _PAT || [ -n "$_PAT" ]; do
-      case "$_PAT" in ''|'#'*) continue ;; esac
-      _PAT_RC=0
-      printf '' | grep -qE -- "$_PAT" 2>/dev/null || _PAT_RC=$?
-      [ "$_PAT_RC" -eq 2 ] && continue # invalid ERE — skip the line
-      if grep -qE -- "$_PAT" <<< "$CMD_MEDIUM" 2>/dev/null; then
-        WARN="Project rule matched: $_PAT"
-        PATTERN="project_rule"
-        break
-      fi
-    done < "$_PF"
-    [ -n "$WARN" ] && break
-  done <<EOF_PATTERN_FILES
-$_PATTERN_FILES
-EOF_PATTERN_FILES
-fi
+if [ -z "$WARN" ]; then _careful_project_rules; fi
 
 # --- Output ---
 if [ -n "$WARN" ]; then

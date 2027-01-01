@@ -443,7 +443,7 @@ describe('arguments and the gh layer', () => {
     const result = spawnSync(join(ROOT, 'bin', 'gstack-pr-wait'), ['--help'], { encoding: 'utf8', cwd: ROOT, timeout: 30_000 });
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('gstack-config set pr_wait_gating_bots greptile,macroscope');
-    expect(readFileSync(join(ROOT, 'bin', 'gstack-pr-wait'), 'utf8').startsWith('#!/usr/bin/env -S bun --no-env-file --config=/dev/null\n')).toBe(true);
+    expect(readFileSync(join(ROOT, 'bin', 'gstack-pr-wait'), 'utf8').startsWith('#!/usr/bin/env -S bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null\n')).toBe(true);
   });
 });
 
@@ -461,6 +461,29 @@ describe('pass-1 review fixes: gates agree, bounded waits, bot identity, local f
     const red = watcher({ rulesets: RULESETS, checks: ok(checksJson(['free-tests', 'pass'], ['windows-free-tests', 'pass'], ['quality-gate', 'fail'])) }, 'green');
     expect(red.poll()).toBe(PR_WAIT_EXIT.blocked);
     expect(lines()).toEqual(['#42 check failed: quality-gate https://ci.example/quality-gate', expect.stringContaining('(PR_WAIT_BLOCKED;')]);
+  });
+
+  test('every check skipped ends the watch as blocked and says no test ran, also when --exclude leaves only skipped ones; one pass beside a skip is green', () => {
+    const skipped = watcher({ checks: ok(checksJson(['build', 'skipping'], ['lint', 'neutral'])) }, 'green');
+    expect(pollUntilDone(skipped, 4)).toBe(PR_WAIT_EXIT.blocked);
+    expect(lines().find(l => l.includes('was skipped, so nothing shows a test passed there'))).toBeDefined();
+    expect(lines().join('\n')).not.toContain('green on');
+    stdout = [];
+    const e = env(fakeGh({ checks: ok(checksJson(['build', 'skipping'], ['flaky', 'fail'])) }));
+    expect(pollUntilDone(new Watcher(e, REPO, 42, 'green', 20, botLists(e.vars), 60, ['flaky']), 4)).toBe(PR_WAIT_EXIT.blocked);
+    expect(lines().join('\n')).toContain('was skipped, so nothing shows a test passed there');
+    stdout = [];
+    expect(pollUntilDone(watcher({ checks: ok(checksJson(['build', 'pass'], ['lint', 'skipping'])) }, 'green'), 4)).toBe(PR_WAIT_EXIT.met);
+    stdout = [];
+    expect(pollUntilDone(watcher({ checks: ok(checksJson(['build', 'skipping'], ['build', 'pass'])) }, 'green'), 4)).toBe(PR_WAIT_EXIT.met);
+  });
+
+  test('a check that passed, was cancelled and then skipped is not green, as gstack-ship-queue reads it; one that passed and was only skipped later is', () => {
+    const at = (...conclusions: string[]) => ({ check_runs: conclusions.map((conclusion, i) => ({ id: i + 1, name: 'ci', status: 'completed', conclusion, completed_at: `2026-12-01T10:0${i}:00Z`, app: { id: 1 }, check_suite: { id: i + 1 } })) });
+    expect(pollUntilDone(watcher({ rest: at('success', 'cancelled', 'skipped') }, 'green'), 4)).toBe(PR_WAIT_EXIT.blocked);
+    expect(lines().join('\n')).not.toContain('green on');
+    stdout = [];
+    expect(pollUntilDone(watcher({ rest: at('success', 'skipped') }, 'green'), 4)).toBe(PR_WAIT_EXIT.met);
   });
 
   // Value: protects=green counts a failed check whose rerun attempt created no jobs and a workflow run that failed before any job, as gstack-ship-queue
@@ -710,7 +733,7 @@ describe('GitHub budget (GST-1713): REST every poll, the GraphQL conversation re
   });
 });
 
-describe('state matrix cells (gstack-state-matrix: --until × bucket, merge state × --until, lock, baseline × event)', () => {
+describe('state matrix cells (--until × bucket, merge state × --until, lock, baseline × event)', () => {
   const GREPTILE = review('g1', { login: 'greptile-apps', bot: true }, 'COMMENTED', '');
 
   test('ready × fail: exit 1 with the failed-check line and PR_WAIT_BLOCKED', () => {

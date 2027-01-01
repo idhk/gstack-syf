@@ -200,7 +200,19 @@ describe('SKILL.md size budget regression (gate, free)', () => {
     //   $B command reference + snapshot-flag tables inline. /browse drives the
     //   Aside browser first and carries the Aside contract in the skeleton; the
     //   command tables live in the carved browse/sections/command-list.md.
+    // - design-html: rewritten as one page that loads nothing else.
     const INTENTIONAL_SHRINKS = new Set<string>([
+      'retro', // one page instead of 61 KB: what users got, what comes back, what the last retro decided
+      'land-and-deploy', // one page instead of 87 KB: merge, release, use it live twice
+      'document-release', // one page instead of 101 KB: it only corrects docs, commit by commit
+      'plan-ceo-review', // one page: is this the right thing to build, and the plan changed to match
+      'plan-eng-review', // one page instead of 117 KB: it finds what the plan forgot and fixes the plan
+      'health', // one page instead of 18 KB: it runs the checks, then looks at what they leave out
+      'plan-devex-review', // one page instead of 122 KB: it walks through the first use and fixes the plan
+      'devex-review', // one page instead of 60 KB: it really follows the docs in an empty folder
+      'test-audit', // one page: break the code before judging a test
+      'modernize', // one page: what an old pull request wanted, what changed since, what to do with it
+      'design-html',
       'spec',
       'scrape', 'diagram', 'open-gstack-browser',
       'landing-report', 'pair-agent', 'skillify',
@@ -211,12 +223,11 @@ describe('SKILL.md size budget regression (gate, free)', () => {
     // Keep a tight 85% floor against their lean-preamble startup bytes so accidental body
     // strips are still caught on every one of these skills.
     const LEAN_PREAMBLE_FLOOR_BYTES: Record<string, number> = {
+      'autoplan': 9_800, // One pass and one approval step; the review phases are gone (measured startup 11.5 KB)
       'benchmark-models': 9_100,
       'canary': 23_400,
       'context-save': 4_200, // Minimal housekeeping tier (preamble-tier: 0, no shared preamble; measured startup 5,037 B)
-      'devex-review': 46_900,
       'document-generate': 17_800,
-      'health': 16_200,
       'ios-clean': 6_100,
       'ios-design-review': 6_700,
       'ios-fix': 5_700,

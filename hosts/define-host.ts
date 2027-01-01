@@ -28,10 +28,6 @@ type PathRewrite = { from: string; to: string };
  */
 export const CROSS_MODEL_RESOLVERS: string[] = [
   'DESIGN_OUTSIDE_VOICES',  // design.ts — selected outside provider
-  'ADVERSARIAL_STEP',       // review.ts — adversarial outside review
-  'CODEX_SECOND_OPINION',   // review.ts — legacy token, selected provider
-  'CODEX_PLAN_REVIEW',      // review.ts — legacy token, selected provider
-  'REVIEW_ARMY',            // review-army.ts — multi-model orchestration
 ];
 
 /**
@@ -85,13 +81,13 @@ export function preambleToolGlossary(glossary: string): Record<string, string> {
  */
 export function sharedRuntimeRoot(extraSymlinks: string[] = []): HostConfig['runtimeRoot'] {
   return {
-    globalSymlinks: ['bin', 'lib', 'browse/dist', 'browse/bin', 'design/dist', 'design/assets', 'make-pdf/dist', 'freeze/bin', 'careful/bin',
-      'review/specialists', 'design-html/vendor', 'extension', 'gstack-upgrade', 'ETHOS.md', 'VERSION', 'BROWSER.md', '.source-path', ...extraSymlinks],
+    globalSymlinks: ['bin', 'lib', 'browse/dist', 'browse/bin', 'design/dist', 'design/assets', 'make-pdf/dist', 'freeze/bin', 'careful/bin', 'crew/bin', 'crew/lib',
+      'review/specialists', 'extension', 'gstack-upgrade', 'ETHOS.md', 'VERSION', 'BROWSER.md', '.source-path', ...extraSymlinks],
     globalFiles: {
-      'review': ['checklist.md', 'design-checklist.md', 'greptile-triage.md', 'TODOS-format.md'],
+      'review': ['greptile-triage.md', 'TODOS-format.md', 'second-look.md'],
       'scripts': ['jargon-list.json', 'question-registry.ts'],
-      'docs': ['askuserquestion-split.md', 'askuserquestion-cjk.md', 'test-value-bar.md'],
-      'plan-devex-review': ['dx-hall-of-fame.md'],
+      'docs': ['askuserquestion-split.md', 'askuserquestion-cjk.md'],
+      'autoplan': ['DRIVER.md'],
       'office-hours': ['SKILL.md'],
       'plan-design-review': ['SKILL.md'],
       'document-release': ['SKILL.md'],

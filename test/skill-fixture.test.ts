@@ -23,8 +23,6 @@ import {
   extractSkillBody,
   extractSkillHead,
   REVIEW_E2E_SECTIONS,
-  REVIEW_ARMY_E2E_SECTIONS,
-  RETRO_E2E_SECTIONS,
   CODEX_REVIEW_E2E_SECTIONS,
   extractCodexReviewExcerpt,
   unresolvedBinRefs,
@@ -294,76 +292,11 @@ describe('error polarity', () => {
 // failure instead of a paid E2E setup throw.
 
 describe('real-skill pins: section lists used by E2E fixtures', () => {
-  test('REVIEW_E2E_SECTIONS extracts from review/SKILL.md', () => {
-    const out = extractSkillSections(path.join(ROOT, 'review'), REVIEW_E2E_SECTIONS);
-    expect(out).toContain('## Step 4: Critical pass (core review)');
-    expect(out).toContain('## Important Rules');
-    // Drops the shared preamble and the untested workflow tail.
-    expect(out).not.toContain('## Telemetry (run last)');
-    expect(out).not.toContain('## Step 5: Fix-First Review');
-    expect(out).not.toContain('review/sections/review-army.md');
-    // Step 4's Evidence-Backed Blocker Gate survives the extraction, and the carved sideways-sweep paragraph lives in full-workflow.md.
-    expect(out).toContain('Evidence-Backed Blocker Gate');
-    const fullWorkflow = fs.readFileSync(path.join(ROOT, 'review', 'sections', 'full-workflow.md'), 'utf-8');
-    expect(fullWorkflow).toContain('Sideways sweep (every finding; reads code OUTSIDE the diff).');
-    // Meaningfully smaller than the source.
-    const full = fs.readFileSync(path.join(ROOT, 'review', 'SKILL.md'), 'utf-8');
-    expect(out.length).toBeLessThan(full.length * 0.5);
-  });
-
-  test('REVIEW_ARMY_E2E_SECTIONS extracts from review/SKILL.md + carved sections', () => {
-    // /review is carved (T9): the Step 4.5 dispatch body lives in
-    // sections/review-army.md and the Plan Completion Audit in
-    // sections/plan-completion.md — the skeleton keeps only STOP-Read pointers.
-    // The E2E fixture (test/skill-e2e-review-army.test.ts) extracts the
-    // skeleton H2s minus Step 4.5, then appends both section files; this pin
-    // mirrors that exact construction so a section rename or an empty carve
-    // still fails FREE before a paid E2E setup throw.
-    const skeletonSections = REVIEW_ARMY_E2E_SECTIONS.filter(
-      (s) => !s.startsWith('Step 4.5'),
-    );
-    const out = extractSkillSections(path.join(ROOT, 'review'), skeletonSections);
-    expect(out).toContain('## Step 1.5: Scope Drift Detection');
-    expect(out).not.toContain('## Telemetry (run last)');
-
-    const planCompletion = fs.readFileSync(
-      path.join(ROOT, 'review', 'sections', 'plan-completion.md'), 'utf-8');
-    expect(planCompletion).toContain('PLAN COMPLETION AUDIT');
-
-    const army = fs.readFileSync(
-      path.join(ROOT, 'review', 'sections', 'review-army.md'), 'utf-8');
-    expect(army).toContain('## Step 4.5: Review Army — Specialist Dispatch');
-    expect(army).toContain('quality_score');
-    expect(army).toContain('MULTI-SPECIALIST CONFIRMED');
-  });
-
-  test('RETRO_E2E_SECTIONS skeleton extracts from retro/SKILL.md + carved section', () => {
-    // Carved (retro wave): the '## Engineering Retro: [date range]' report
-    // format lives in retro/sections/report-format.md; the E2E fixture builds
-    // skeleton sections + the section file (see skill-e2e-retro.test.ts).
-    const skeletonSections = RETRO_E2E_SECTIONS.filter(
-      (s) => s !== 'Engineering Retro: [date range]',
-    );
-    const out = extractSkillSections(path.join(ROOT, 'retro'), skeletonSections);
-    // Steps 0.5-14 live under Prior Learnings / Capture Learnings.
-    expect(out).toContain('### Step 1: Gather');
-    expect(out).toContain('### Step 14: Write the Narrative');
-    expect(out).not.toContain('## Global Retrospective Mode');
-    expect(out).toContain('Read `~/.claude/skills/gstack/retro/sections/report-format.md` and execute it');
-    expectMentions(out, [['stop', 'repo-scoped', 'result-save']], 'out');
-    expect(out).not.toContain('## Telemetry (run last)');
-
-    const reportFormat = fs.readFileSync(
-      path.join(ROOT, 'retro', 'sections', 'report-format.md'), 'utf-8');
-    expect(reportFormat).toContain('## Engineering Retro: [date range]');
-    expect(reportFormat).toContain('### Team Breakdown');
-  });
-
   test('CODEX_REVIEW_E2E_SECTIONS extracts from the Codex host variant when present', () => {
     const codexReview = path.join(ROOT, '.agents', 'skills', 'gstack-review');
     if (!fs.existsSync(path.join(codexReview, 'SKILL.md'))) return; // gitignored artifact, absent in fresh checkouts
     const out = extractSkillSections(codexReview, CODEX_REVIEW_E2E_SECTIONS);
-    expect(out).toContain('## Step 4: Critical pass (core review)');
+    for (const heading of CODEX_REVIEW_E2E_SECTIONS) expect(out).toContain(`## ${heading}`);
     expect(out).not.toContain('## Telemetry (run last)');
   });
 
@@ -395,7 +328,7 @@ describe('real-skill pins: section lists used by E2E fixtures', () => {
 });
 
 describe('real-skill pins: body/head extraction used by E2E fixtures', () => {
-  test.each(['qa-only', 'skillify', 'context-save', 'context-restore'])(
+  test.each(['skillify', 'context-save', 'context-restore'])(
     'extractSkillBody(%s) preserves the complete real H1 introduction', (skill) => {
       const file = path.join(ROOT, skill, 'SKILL.md');
       const full = fs.readFileSync(file, 'utf8');
@@ -409,10 +342,10 @@ describe('real-skill pins: body/head extraction used by E2E fixtures', () => {
   );
 
   // scrape/skillify/context-*: skill-e2e-skillify + skill-e2e-context-skills.
-  // review/plan-eng-review/ship: skill-e2e-coverage-audit + skill-e2e-triage.
+  // review/ship: skill-e2e-triage.
   const BODY_EXTRACTED_SKILLS = [
     'scrape', 'skillify', 'context-save', 'context-restore',
-    'review', 'plan-eng-review', 'ship',
+    'review', 'ship',
   ];
 
   for (const skill of BODY_EXTRACTED_SKILLS) {
@@ -442,8 +375,8 @@ describe('real-skill pins: body/head extraction used by E2E fixtures', () => {
     expect(extractSkillBody(path.join(ROOT, 'context-restore'))).toContain('## If no saved contexts exist');
   });
 
-  test('the scoped Eng render retains its original scope gate before the workflow', () => {
-    const file = path.join(ROOT, 'plan-eng-review', 'SKILL.md');
+  test('the scoped Design render retains its original scope gate before the workflow', () => {
+    const file = path.join(ROOT, 'plan-design-review', 'SKILL.md');
     const full = fs.readFileSync(file, 'utf-8');
     const scopeStart = full.indexOf('## Scope gate');
     const preamble = full.indexOf(SHARED_POINTER_HEADING);
@@ -453,7 +386,7 @@ describe('real-skill pins: body/head extraction used by E2E fixtures', () => {
 
   // The union of skills installed by the routing + opus-47 discovery fixtures.
   const HEAD_EXTRACTED_SKILLS = [
-    '', 'qa', 'qa-only', 'ship', 'review', 'plan-ceo-review', 'plan-eng-review',
+    '', 'ship', 'review', 'plan-ceo-review', 'plan-eng-review',
     'plan-design-review', 'design-review', 'design-consultation', 'retro',
     'document-release', 'investigate', 'office-hours', 'browse',
     'setup-browser-cookies', 'gstack-upgrade', 'humanizer',
@@ -483,7 +416,7 @@ test('routing catalog contains installed project names without a request-to-skil
   const installed = new Map<string, string>([
     [path.join(ROOT, 'SKILL.md'), '---\nname: gstack\ndescription: Route project workflows.\n---\n'],
     [path.join(ROOT, 'review/SKILL.md'), '---\nname: review\ndescription: Deliberately unrelated photography text.\n---\n'],
-    [path.join(ROOT, 'qa/SKILL.md'), '---\nname: qa\ndescription: Test browser flows.\n---\n'],
+    [path.join(ROOT, 'browse/SKILL.md'), '---\nname: browse\ndescription: Test browser flows.\n---\n'],
   ]);
   const writes = new Map<string, string>();
   const fixtureRoot = path.join(os.tmpdir(), 'routing-catalog-no-files-written');
@@ -499,7 +432,7 @@ test('routing catalog contains installed project names without a request-to-skil
   const instructions = writes.get(path.join(fixtureRoot, 'CLAUDE.md'))!;
   expect(instructions).toContain(readShippedSkillRouting().instruction);
   expect(instructions).not.toContain('→ invoke');
-  expect(instructions).toContain('installed gstack skills: gstack, qa, review.');
+  expect(instructions).toContain('installed gstack skills: gstack, review, browse.');
   expect(instructions).not.toContain('photography');
   expect(instructions).not.toContain('code-review');
   expect(instructions).not.toContain('ship');

@@ -10,7 +10,7 @@
  * Real-handler coverage for the same routes lives in
  * server-route-auth-blackbox.test.ts (every route, both surfaces, through
  * buildFetchHandler), plus the route-specific suites (extension-token,
- * pair-agent-e2e, server-pty-lease-routes, pty-inject-scan, dual-listener).
+ * pair-agent-e2e, server-pty-lease-routes, dual-listener).
  */
 
 import { describe, test, expect } from 'bun:test';
@@ -63,10 +63,10 @@ function stubContext(): RouteContext {
     isRootRequest: (req) => bearer(req) === `Bearer ${ROOT}`,
     getTokenInfo: (req) => bearer(req) === `Bearer ${ROOT}` ? ROOT_INFO : bearer(req) === `Bearer ${SCOPED}` ? SCOPED_INFO : null,
     hasSseCookie: (req) => req.headers.get('cookie') === `gstack_sse=${COOKIE}`,
-    isPinnedExtensionRequest: (req) => req.headers.get('origin') === 'pinned-extension',
     isRootTokenValue: (token) => token === ROOT,
     bootstrapRootToken: ROOT,
     resetIdleTimer: unused,
+    rememberPanelPort: unused,
     terminal: { readPort: unused, grantToken: unused, restartSession: unused },
     tunnel: { state: unused, close: unused, resolveAuthtoken: unused, start: unused },
     commands: { handle: unused, handleInternal: unused },
@@ -87,7 +87,6 @@ const EXPECTED_DENIAL: Record<Exclude<AuthKind, 'none' | 'handler'>, { status: n
   'scoped': { status: 401, body: '{"error":"Unauthorized"}' },
   'root-or-sse-cookie': { status: 401, body: '{"error":"Unauthorized"}' },
   'root-token': { status: 403, body: '{"error":"Root token required"}' },
-  'extension-origin': { status: 403, body: '{"error":"Forbidden"}' },
 };
 
 const ADMITTED: Record<AuthKind, Cred[]> = {
@@ -97,7 +96,6 @@ const ADMITTED: Record<AuthKind, Cred[]> = {
   'root-token': ['root'],
   'scoped': ['root', 'scoped'],
   'root-or-sse-cookie': ['root', 'sse-cookie'],
-  'extension-origin': ['extension-origin'],
 };
 
 /** Every route the daemon serves, with the auth kind and surfaces a security review signed off on. */
@@ -106,14 +104,12 @@ const EXPECTED_ROUTES: Array<[method: string, path: string, auth: AuthKind, surf
   ['POST', '/connect', 'none', ['local', 'tunnel']],
   ['*', '/cookie-picker*', 'handler', ['local']],
   ['*', '/welcome', 'none', ['local']],
-  ['POST', '/extension-token', 'extension-origin', ['local']],
   ['*', '/health', 'none', ['local']],
   ['POST', '/pty-session', 'root-bearer', ['local']],
   ['POST', '/pty-session/reattach', 'root-bearer', ['local']],
   ['POST', '/pty-restart', 'root-bearer', ['local']],
   ['POST', '/pty-dispose', 'handler', ['local']],
   ['POST', '/internal/lease-refresh', 'root-bearer', ['local']],
-  ['POST', '/pty-inject-scan', 'root-bearer', ['local']],
   ['POST', '/token', 'handler', ['local']],
   ['DELETE', '/token/*', 'root-token', ['local']],
   ['GET', '/agents', 'root-token', ['local']],
@@ -133,6 +129,7 @@ const EXPECTED_ROUTES: Array<[method: string, path: string, auth: AuthKind, surf
   ['GET', '/inspector/history', 'root-bearer', ['local']],
   ['GET', '/memory', 'root-bearer', ['local']],
   ['GET', '/inspector/events', 'root-bearer', ['local']],
+  ['POST', '/panel-connect', 'handler', ['local']],
 ];
 
 const routeKey = (r: RouteEntry) => `${r.method} ${r.path}${r.prefix ? '*' : ''}`;
@@ -149,7 +146,7 @@ describe('route table declarations', () => {
   });
 
   test('every route declares an auth kind and at least one surface; only handler-auth routes carry handlerAuth', () => {
-    const kinds = new Set<AuthKind>(['none', 'root-bearer', 'root-token', 'scoped', 'extension-origin', 'root-or-sse-cookie', 'handler']);
+    const kinds = new Set<AuthKind>(['none', 'root-bearer', 'root-token', 'scoped', 'root-or-sse-cookie', 'handler']);
     for (const r of ROUTES) {
       expect(kinds.has(r.auth), routeKey(r)).toBe(true);
       expect(r.surfaces.length, routeKey(r)).toBeGreaterThan(0);

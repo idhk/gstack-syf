@@ -973,45 +973,29 @@ function updateSendButton() {
 inspectorSendBtn.addEventListener('click', async () => {
   if (!inspectorData) return;
 
-  let message;
+  let intro;
+  let pageText;
   if (inspectorModifications.length > 0) {
     // Format modification diff
     const diffs = inspectorModifications.map(m =>
       `  ${m.property}: ${m.value} (selector: ${m.selector})`
     ).join('\n');
-    message = `CSS Inspector modifications:\n\nSelector: ${inspectorData.selector}\n\nChanges:\n${diffs}`;
+    intro = 'I changed styles in the CSS Inspector. Make the listed changes in the source.';
+    pageText = `CSS Inspector modifications:\n\nSelector: ${inspectorData.selector}\n\nChanges:\n${diffs}`;
 
     // Include source file info if available
     const rules = inspectorData.matchedRules || inspectorData.basicData?.matchedRules || [];
     const sources = rules.filter(r => r.source && r.source !== 'inline').map(r => r.source);
     if (sources.length > 0) {
-      message += `\n\nSource files:\n${[...new Set(sources)].map(s => `  ${s}`).join('\n')}`;
+      pageText += `\n\nSource files:\n${[...new Set(sources)].map(s => `  ${s}`).join('\n')}`;
     }
   } else {
     // Send full inspector data
-    message = `CSS Inspector data for: ${inspectorData.selector}\n\n${JSON.stringify(inspectorData, null, 2)}`;
+    intro = 'I picked an element in the CSS Inspector.';
+    pageText = `CSS Inspector data for: ${inspectorData.selector}\n\n${JSON.stringify(inspectorData, null, 2)}`;
   }
 
-  // Inject into the running claude PTY so the user can ask claude to act
-  // on the inspector data.
-  //
-  // Pre-scan via /pty-inject-scan before injection (D6, closes #1370).
-  // gstackScanForPTYInject is async; gstackInjectToTerminal stays sync.
-  const verdict = await window.gstackScanForPTYInject?.(message + '\n', 'inspector-send');
-  if (verdict?.verdict === 'BLOCK') {
-    console.warn('[gstack sidebar] Inspector send BLOCKED by /pty-inject-scan:', verdict.reasons);
-    return;
-  }
-  if (verdict?.verdict === 'WARN') {
-    const confirmed = window.confirm(
-      `Inspector send flagged as suspicious (${(verdict.reasons || []).join(', ')}). Inject anyway?`,
-    );
-    if (!confirmed) return;
-  }
-  const ok = window.gstackInjectToTerminal?.(message + '\n');
-  if (!ok) {
-    console.warn('[gstack sidebar] Inspector send needs an active Terminal session.');
-  }
+  await window.gstackSendPageText(intro, pageText);
 });
 
 // ─── Quick Action Helpers (toolbar buttons) ──────────────────────
@@ -1032,26 +1016,6 @@ async function runCleanup(...buttons) {
     'header/masthead, headline, article body, images, byline, and date. Also',
     'unlock scrolling if the page is scroll-locked.',
   ].join('\n');
-  // Pre-scan via /pty-inject-scan before injection (D6, closes #1370).
-  // The cleanup prompt is a STATIC template (no page-derived content), so
-  // it will always PASS, but we still route it through the scan path so
-  // the invariant test in test/extension-pty-inject-invariant.test.ts
-  // confirms every call site goes through gstackScanForPTYInject first.
-  const verdict = await window.gstackScanForPTYInject?.(cleanupPrompt + '\n', 'cleanup-button');
-  if (verdict?.verdict === 'BLOCK') {
-    console.warn('[gstack sidebar] Cleanup BLOCKED by /pty-inject-scan:', verdict.reasons);
-    setTimeout(() => buttons.forEach(b => b?.classList.remove('loading')), 200);
-    return;
-  }
-  if (verdict?.verdict === 'WARN') {
-    const confirmed = window.confirm(
-      `Cleanup flagged as suspicious (${(verdict.reasons || []).join(', ')}). Inject anyway?`,
-    );
-    if (!confirmed) {
-      setTimeout(() => buttons.forEach(b => b?.classList.remove('loading')), 200);
-      return;
-    }
-  }
   const sent = window.gstackInjectToTerminal?.(cleanupPrompt + '\n');
   if (!sent) {
     console.warn('[gstack sidebar] Cleanup needs an active Terminal session.');
@@ -1179,7 +1143,9 @@ function updateConnection(url, token) {
     startMemPolling();
   } else {
     document.getElementById('footer-dot').className = 'dot';
-    document.getElementById('footer-port').textContent = '';
+    chrome.runtime.sendMessage({ type: 'getPort' }, (resp) => {
+      if (!serverUrl) document.getElementById('footer-port').textContent = resp?.hasKey ? `:${resp.port}` : 'enter key';
+    });
     const memEl = document.getElementById('footer-mem');
     if (memEl) {
       memEl.textContent = '';
@@ -1207,14 +1173,19 @@ portLabel.addEventListener('click', () => {
 });
 
 function savePort() {
-  const port = parseInt(portInput.value, 10);
+  // PORT, or PORT:KEY as `gstack-extension key` puts it on the clipboard.
+  const [, digits, key] = portInput.value.trim().match(/^(\d+)(?::(\S+))?$/) || [];
+  const port = Number(digits);
   if (port > 0 && port < 65536) {
-    chrome.runtime.sendMessage({ type: 'setPort', port });
+    chrome.runtime.sendMessage({ type: 'setPort', port, key });
+    if (key) navigator.clipboard.writeText('').catch(() => {});
   }
+  portInput.value = '';
   portInput.style.display = 'none';
   portLabel.style.display = '';
 }
 portInput.addEventListener('blur', savePort);
+portInput.addEventListener('paste', () => setTimeout(() => { if (portInput.value.includes(':')) savePort(); }));
 portInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') savePort();
   if (e.key === 'Escape') { portInput.style.display = 'none'; portLabel.style.display = ''; }
@@ -1287,7 +1258,8 @@ async function tryConnect() {
   }
 
   // Step 3: Background not connected yet. Try hitting /health directly.
-  // This bypasses the background.js health poll timing gap.
+  // This bypasses the background.js health poll timing gap, and tells a
+  // server that isn't there from a key that is missing.
   setLoadingStatus(
     `Checking server directly... (attempt ${connectAttempts})`,
     `port: ${port}\nbackground connected: ${resp.connected || false}\nTrying GET http://127.0.0.1:${port}/health ...`
@@ -1300,25 +1272,17 @@ async function tryConnect() {
     if (healthResp.ok) {
       const data = await healthResp.json();
       if (data.status === 'healthy') {
-        // /health is liveness-only — the token comes from the pinned-origin
-        // POST /extension-token bootstrap (our chrome-extension:// Origin
-        // is validated server-side against the manifest-pinned ID).
-        const tokenResp = await fetch(`http://127.0.0.1:${port}/extension-token`, {
-          method: 'POST',
-          signal: AbortSignal.timeout(2000),
-        });
-        const tokenData = tokenResp.ok ? await tokenResp.json() : null;
-        if (tokenData?.token) {
+        if (resp.token) {
           setLoadingStatus(
             `Server healthy on port ${port}, connecting...`,
-            `token: yes (from /extension-token)\nStarting SSE + activity feed...`
+            `token: yes\nStarting SSE + activity feed...`
           );
-          updateConnection(`http://127.0.0.1:${port}`, tokenData.token);
+          updateConnection(`http://127.0.0.1:${port}`, resp.token);
           return;
         }
         setLoadingStatus(
-          `Server healthy but token bootstrap failed (attempt ${connectAttempts})`,
-          `POST /extension-token → ${tokenResp.status}${tokenResp.status === 403 ? ' (extension identity not trusted)' : ''}`
+          `Server healthy but no key yet (attempt ${connectAttempts})`,
+          `The browser that gstack opens connects by itself in a moment.\n\nIn your own Chrome: run ~/.claude/skills/gstack/bin/gstack-extension key in your project's folder, click "enter key" below, paste.`
         );
       } else {
         setLoadingStatus(
@@ -1348,10 +1312,10 @@ tryConnect();
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === 'health') {
     if (msg.data) {
-      const url = `http://127.0.0.1:${msg.data.port || 34567}`;
-      // Request token via targeted sendResponse (not broadcast) to limit exposure
-      chrome.runtime.sendMessage({ type: 'getToken' }, (resp) => {
-        updateConnection(url, resp?.token || null);
+      // Request token via targeted sendResponse (not broadcast) to limit exposure,
+      // together with the port it belongs to
+      chrome.runtime.sendMessage({ type: 'getPort' }, (resp) => {
+        updateConnection(`http://127.0.0.1:${resp?.port || 34567}`, resp?.token || null);
       });
     } else {
       updateConnection(null);

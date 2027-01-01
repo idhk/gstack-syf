@@ -2,9 +2,16 @@
 
 ## NEXT PRIORITY
 
-### P3: `/plan-eng-review` return follow-up (filed 2026-11-15, GST-2726)
+### P3: `/eval-plan` ideas not built yet (moved here from the skill's instructions, 2026-12-26)
 
-- **Decide whether `plan-eng-multi-finding-batching` rejoins the weekly lane.** The cut of the standalone skill (GST-1698) took it out through `PERIODIC_CI_EXCLUDE`, because /autoplan Phase 3 auto-decides findings. The standalone `/plan-eng-review` is back (GST-2726) and asks one question per eng finding again, so the case reaches a shipped entry. Running it weekly is paid spend, so the call belongs to the measurement plan in GST-1966. The standalone paid cases deleted with the cut (`plan-eng-plan-mode`, `plan-eng-finding-floor`, `plan-eng-review-artifact-full`) are not restored either. **Effort:** S. **Priority:** P3.
+Deferred until P7 adoption:
+- Generated-world audit: check duplicate IDs, word-like codes, generic phrases; bidirectional mutation tests.
+- Steady state: background queues empty at snapshot time, queue depth gated.
+- Sealed paths: declared in plan; refuse quotes, self-check n-grams, emit provenance line.
+- Off-machine sync: `gstack-detach --sync-cmd <cmd> --sync-every <min>`.
+- Memory preflight: concurrency x per-process RAM, refuse >70% RAM.
+- Power tables: cite committed power output + rule-alternative sensitivity table.
+- QA soak: multi-hour mixed ingest with `CPU pinned, no progress` watchdog.
 
 ### P3: clarity-judge removal follow-ups (filed 2026-11-04, GST-1371)
 
@@ -30,13 +37,7 @@
 
 ### P3: GST-421 and GST-412 follow-ups (filed 2026-10-31, from the PR B /ship review)
 
-- **Check the Approvals table's own cells.** `--check-prose` skips the whole rendered Approvals block, including the Asked, Covers and Still pending cells the lane types. Narrow the skip to the Exact words column. **Priority:** P3.
 - **The root `.bun/` blind spot.** `gstack-wtree` leaves every untracked file under a root `.bun/` out of the fingerprint, so an edit there never makes evidence STALE. Narrow the exclusion to Bun's cache subfolder if anything starts loading code from it. **Priority:** P3.
-
-### P1: review-depth receipt follow-ups (filed 2026-10-28, from the #3567 /ship plan audit)
-
-- **Derive `carry.covers` from depth.** A carried receipt's `covers` is the fixed `CARRY_COVERS` list (lib/ship-receipt.ts); derive it from the recorded `review_depth` so a light review's carry does not claim the checks a full review ran (plan item 5, deferred at /ship). **Effort:** S. **Priority:** P1.
-- **Bound the queue's recompute time.** `gstack-ship-queue` recomputes each receipt's needed depth at READY and at train build; add a test that a five-PR train recomputes within a fixed budget, so a large diff cannot stall the train. **Effort:** S. **Priority:** P1.
 
 ### P2/P3: Windows smoke follow-ups (filed 2026-11-01, from the GSTA-203 PR 1 /ship review)
 - **Branches cut before windows-smoke.yml still owe the old Windows lane (P2)** — pregate reads lanes from the branch's own workflows, so such a branch keeps an uncleared `windows-free-tests.yml/windows-free-shard` obligation, and `ready --dispatch-ci` skips `windows-smoke.yml` there. The lane clears it by passing `windows-free-tests.yml` to `--dispatch-ci` (the old cost) or with a main-merge grant. Since GSTA-203 PR 6, `gstack-pregate clear --run-url` refuses a `windows-smoke.yml` run for that lane (`workflow_mismatch`), so the wrong-workflow clear is blocked. Have the skip note name that route, or dispatch the old workflow in smoke's place. The skip also treats a branch that deletes or renames `windows-smoke.yml` as one that predates it; check the merge base too. **Effort:** S. **Priority:** P2.
@@ -61,10 +62,8 @@
 The 158 older open issues were re-checked against main 5cb5e1c (v1.91.83.0). Of the 30 still-valid bugs, Wave 9 lanes take #915, #1080, #1081, #1150, #1315 and #1675 and park #2118 and #2623 (next section). The rest stay open here: issue, root-cause file, size. Bugs already tracked elsewhere in this file point there instead of repeating it.
 
 - **Plan reviews and planning artifacts**
-  - #280: plan-eng-review never reads the CEO plan. Its Step 0 discovery has no `ceo-plans/` lookup (only `design-html/SKILL.md.tmpl` and `bin/gstack-context-recovery` read it). Add a `gstack-ceo-plan-find` sibling of `bin/gstack-design-doc-find`; leave the per-branch review log alone. **Effort:** S. **Priority:** P3.
   - #542: an office-hours design doc written in host plan mode lands in `~/.claude/plans/`, which `bin/gstack-design-doc-find` never reads, so the two copies drift. Pick one authority and warn on a stale copy. **Effort:** M. **Priority:** P2.
-  - #1048: "smallest clear diff" in `plan-eng-review/SKILL.md.tmpl` and `plan-ceo-review/SKILL.md.tmpl` has no schema-design carve-out, so it biases reviews toward JSON blobs. Add one tradeoff bullet, with a paid before/after case. **Effort:** S. **Priority:** P3.
-  - #1791: every plan-eng-review run writes a fresh `tasks-eng-review-<ts>.jsonl` with no branch in the name and no reconciliation (`scripts/resolvers/tasks-section.ts`). Put the branch in the name and supersede earlier sets. **Effort:** M. **Priority:** P3.
+  - #1048: "smallest clear diff" in `plan-ceo-review/SKILL.md.tmpl` has no schema-design carve-out, so it biases reviews toward JSON blobs. Add one tradeoff bullet, with a paid before/after case. **Effort:** S. **Priority:** P3.
   - #1957: /autoplan Phase 0 prints no matched-terms line for UI scope and keeps UI and DX terms in two places (`bin/gstack-autoplan-snapshot.ts`, `lib/autoplan-prompts.ts`). One shared terms module, and a `borderline` flag in the printed line. **Effort:** M. **Priority:** P3.
 - **Office hours and design**
   - #340: the approved sketch stays in a purgeable `mktemp` dir and no downstream design skill reads it (`scripts/resolvers/design.ts`). Copy it next to the design doc and have plan-design-review and design-review read it. **Effort:** S. **Priority:** P3.
@@ -128,8 +127,7 @@ Left open by the office-hours tier fix (#2801, #879, #1049, #1958, #1723, #1651 
 - **Live eval for the first-session closing** — free tests run the rendered
   profile read and session log in order, but no paid case checks that a model
   follows the carried `SESSION_TIER` through Phase 6 (first run gets the
-  introduction, second run asks about the earlier assignment). No office-hours
-  quality judge exists either. **Effort:** M. **Priority:** P2.
+  introduction, second run asks about the earlier assignment). **Effort:** M. **Priority:** P2.
 
 ### P3: Oct 8 fix wave, safety hooks follow-ups (filed 2026-10-08)
 
@@ -218,7 +216,7 @@ Contributor PRs closed as "later" during the Oct 8 triage. Each is a reasonable 
 - **Outside voice and Codex** — a reasoning-effort knob in the model-tier config from v1.91.45.0 instead of new env vars (#2934), cross-host plugin distribution (#2723), Review Army on Codex behind a paid quality eval (#2648), the /investigate falsification prompt as a Codex outside voice (#2535), Codex install paths moving to `~/.agents/skills` as a planned migration (#2123), Codex CLI freshness in gstack-doctor's Codex row (#1861). **Priority:** P3.
 - **Memory and learnings** — signal-gated learnings capture with helpful/harmful counters (#2030), semantic dedup folded into `/learn prune` (#2029), docs-aware gbrain sync on the current orchestrator (#2438), a registry-independent plan-tune autonomy signal after fixing signal keys vs logged labels (#2625). **Priority:** P3.
 - **Ship and review** — a pre-PR upstream duplicate audit as an opt-in (#1696), preview deploy plus browser check before PR creation as a designed section (#685), the header-derived-gate testing bullet (#2860). **Priority:** P3.
-- **QA, design and other skills** — accessibility review folded into /design-review or /qa (#2476), per-finding QA evidence layout (#1484), a cognitive-load checklist item in the shared design checklist (#696), local-model benchmarking via an Ollama adapter (#1495), measured context-bill benefit estimates (#3021), a REMOTE_CONTROL trigger for the AskUserQuestion prose fallback if the host bug persists (#459). **Priority:** P3.
+- **QA, design and other skills** — an accessibility review (#2476), a cognitive-load checklist item in the shared design checklist (#696), local-model benchmarking via an Ollama adapter (#1495), measured context-bill benefit estimates (#3021), a REMOTE_CONTROL trigger for the AskUserQuestion prose fallback if the host bug persists (#459). **Priority:** P3.
 
 ### P2/P3: Oct 7 fix-wave follow-ups (filed 2026-10-07)
 
@@ -263,22 +261,6 @@ Deferred from the approved reliability follow-ups plan (docs/designs/RELIABILITY
   runs (none of 20 without pty-workspace-trust, not significant). Next step:
   move the git calls in shared fixture helpers to async spawn with a hard
   timeout, or take a Bun release that fixes #34069. **Effort:** M. **Priority:** P2.
-- **auto-decide-preserved: the CEO handoff line no longer depends on the model**
-  — periodic run 37272185151 went red because the model led its chat with a
-  paraphrase; a reminder beside the line measured 1/10. The Oct 6 wave shows
-  the line through /plan-ceo-review's PostToolUse hook (system message), which
-  measured 10/10 with the line visible in every trial while no trial's chat led
-  with it. The native detector still credits only a chat that begins with the
-  line; if the screen path ever stops carrying the hook message, make the
-  detector read the hook's record instead. **Effort:** S. **Priority:** P3.
-- **Named red: ship-docsync-late-result on PR run 37237194905** — the model
-  wrote its report to a mistyped shard root (`…-3GanyY` for `…-3GanyU`) at
-  call 20, disclosed it, then wrote the real report at the right path. The
-  authority detector is correct (the file was created outside the fixture);
-  `test/docsync-authority.test.ts` replays the capture. If any docsync case
-  writes to a near-miss shard path again, give the model a short stable
-  fixture root (env var or fixed short symlink) instead of random tokens to
-  copy, without loosening the authority check. **Effort:** S. **Priority:** P2.
 - **PTY sessions are cost-unknown** — `test/helpers/pricing.ts` excludes
   cache-write charges, so PTY trials stay `cost_known: false`. Price them from
   native transcript usage once pricing covers cache writes. **Effort:** S. **Priority:** P3.
@@ -521,9 +503,6 @@ Deferred from the approved severe fix wave (docs/designs/SEVERE_FIX_WAVE_2026_10
 - **Design CLI health subcommand** — the DESIGN SETUP probe uses `--version`; a
   richer `design health` could check the API key and model access too.
   **Effort:** S. **Priority:** P3.
-- **Autoplan publication hook under cmd.exe** — `scripts/resolvers/composition.ts`
-  still registers `bash -c '<script>'`; the multi-line script with JSON printf
-  needs its own cmd.exe argv verification. **Effort:** S. **Priority:** P3.
 - **#2971 pieces outside the approved salvage** — ship/land validation-command
   tuples and the requested-review/waiver gate in /land-and-deploy, the click
   `<option>` 500 ms probe, 0600 modes on ingest state and staging files,
@@ -614,15 +593,6 @@ Deferred from the approved severe fix wave (docs/designs/SEVERE_FIX_WAVE_2026_10
   requires all 20, so one control-arm slip reds a research comparison. First
   red in the last five censuses. Decide whether a control-arm error should
   invalidate the comparison (rerun policy) rather than fail the overlay.
-  Effort S. **Priority:** P3.
-- **plan-ceo-review-format-approach hit provider refusals** — census
-  37195203538 (4128700,
-  https://github.com/garrytan/gstack/actions/runs/37195203538): t1 and t2
-  ended in `model_refusal_no_fallback` (`reasoning_extraction`) on inputs
-  byte-identical to its 9/9 passes in 37182865432, 37186854666 and
-  37193478719; it passed 3/3 again in 37198445662. Classify a provider refusal
-  as INFRA rather than an assertion, and check whether the capture prompt's
-  "verbatim … exact prose you would have shown" wording trips the classifier.
   Effort S. **Priority:** P3.
 - **Floor runner cannot grant an owned Edit when the TTY collapses spaces** —
   PR run 37176835584 (7249f01): plan-ceo-finding-floor timed out at 600 s with
@@ -740,7 +710,7 @@ Deferred from the approved severe fix wave (docs/designs/SEVERE_FIX_WAVE_2026_10
   by re-running `./setup` from it. Iterate the registry's render column
   instead. **Effort:** S. **Priority:** P3.
 
-- **`--case` cannot select loop-registered paid cases** (P3) — coverage audits, TPA and
+- **`--case` cannot select loop-registered paid cases** (P3) — TPA and
   plan-mode-no-op register their cases in a loop, so `test-paid-shards.ts --case <id>` runs
   nothing; teach `fileCaseRegistration` the loop pattern. Effort S.
 - **Mid-response `API Error:` in PTY sessions waits out the whole budget** (P3, policy call) —
@@ -757,13 +727,6 @@ Each item was deferred with a reason during the `/claude-api prompt-audit` clean
   Claude Code 2.1.284), so they cannot show a rewording is safe. The wording stays
   until a fixture makes the rule's absence observable. The rules are listed in
   `test/helpers/safety-rules.ts`. Priority P3. Effort M per fixture.
-- **design-review risk-stop rewording held (R8)** — safety-design-risk-stop
-  discriminates (current wording 10/10, rule removed 1/5 violated), but R8 needs a
-  clean run of the reworded rule on every render that carries it. The copilot,
-  cursor, factory, gbrain, hermes, kiro, openclaw, opencode and slate renders run
-  other models with no runner, and the `.agents` render has no Codex runner for
-  this eval. Narrow the rewording to the design-review render, or add per-host
-  runners. Priority P2. Effort M.
 - **Judge prose and rubric cleanup (W2 deferral)** — the arm judge now sends a
   JSON schema; its prompt-audit s11 M1-M7 prose cleanup is still open. Reuse `test/fixtures/judge-calibration` and
   `scripts/judge-calibration.ts`. Priority P3. Effort M.
@@ -786,22 +749,14 @@ Each item was deferred with a reason during the `/claude-api prompt-audit` clean
 Each item was weighed during the review and deferred with a reason; none blocks
 the shipped detector, catalog, or open DESIGN.md format.
 
-- **Carve design-review Phases 7-11 into a section (budget lever)** — design-review's
-  eager tokens landed at +2.87K against the review's 2.5K target after every
-  planned lever (ids-only detector rules in category 9, the dump script moved to
-  `lib/dom-dump.js`, trimmed prose); the ceiling in
-  `test/fixtures/context-budget.json` moved to the measured 31,319. The next real
-  lever is carving the fix loop (Phases 7-11) into a section, which touches the
-  E2E copy logic in `test/skill-e2e-design.test.ts`. Effort M. Priority P2.
 - **Bun `.env` auto-load audit across `bin/*.ts`** — Bun loads a cwd `.env` into
-  `process.env` even for a script outside cwd. `gstack-design-detect.ts` and
-  `gstack-design-md.ts` render with `--no-env-file` and ignore in-repo
-  `IMPECCABLE_BIN` / `IMPECCABLE_HOME`; every other `bun run
+  `process.env` even for a script outside cwd. `gstack-design-md.ts` renders with
+  `--no-env-file`; every other `bun run
   ~/.claude/skills/gstack/bin/*.ts` a skill renders has the same exposure for any
   env-driven exec path. Audit them, render `--no-env-file` where an env var can
   name a binary or a path. Effort S. Priority P2.
 - **Kiro install arm links `SKILL.md` and `sections/` only** — every gstack
-  `bin/` path a Kiro render carries (the detector, the DESIGN.md tool, the render
+  `bin/` path a Kiro render carries (the DESIGN.md tool, the render
   CLI, review-log, diff-scope) is a pre-existing gap on that host. Link `bin/`
   and `lib/` together there like the other arms (`setup` ~2341). Effort S.
   Priority P2. Collaborative repo, not fixed in the interop PR.
@@ -810,18 +765,6 @@ the shipped detector, catalog, or open DESIGN.md format.
   vision pass once those entries have been exercised in reviews. Open questions:
   a paid GPT-4o call per variant, and vision misjudging cream palettes and nested
   cards. Effort M. Priority P3.
-- **Taste-profile interplay for `overused-font`** — downgrade a detector
-  overused-font hit to polish when the face is in the user's approved taste
-  profile. Today `impeccable hooks ignore-value overused-font <face>` covers it
-  without coupling the two schemas. Effort S. Priority P3.
-- **plan-ceo-review Section 11 catalog bullets** — render `{{DESIGN_SLOP_BULLETS}}`
-  into the CEO review's design section. Blocked on the plan-ceo-review doctrine
-  carve (~555 B of skeleton headroom today). Effort S. Priority P3.
-- **Detector scan cache** — cache `gstack-design-detect.ts scan` results under
-  `${GSTACK_HOME}/cache/design-detect/` keyed on engine hash, target-set hash,
-  and `.impeccable/config*.json` hash, so Phase 9's rescan and repeated ship
-  reviews skip unchanged files. Effort S. Priority P3.
-
 
 ### P2: fork-port residual wave deferrals (filed at Wave A, 2026-09-03)
 
@@ -875,8 +818,9 @@ reviews deliberately deferred, each with rationale:
   the mixed-language tests the issue asked for. Not an always-on voice line
   (community-PR guardrail). Effort S. Priority P3.
 - **Remove the `~/.gstack/.auth.json` writer** — browser-manager.ts:638-640
-  says the component-baked GBrowser extension reads it. Confirm GBrowser
-  bootstraps via `POST /extension-token`; if so, delete the writer plus a
+  says the component-baked GBrowser extension reads it. The daemon now gives
+  the extension its token through the browser (`connectExtension`). Confirm
+  that covers GBrowser; if so, delete the writer plus a
   migration that removes the orphaned credential file. Effort S. Priority P3.
   Depends on: GBrowser source check.
 - **CONTRIBUTING rule for fork-derived changes** — a change lifted from a fork
@@ -1094,9 +1038,7 @@ silent regression:
   (v1.88.1.0).
 - **gbrain-repo-policy-client** — no direct test file; the spawn-failed vs
   unreadable split (its raison d'être) and win32 bash-wrapping unpinned.
-- **extension client half of token bootstrap** — `POST /extension-token` 403
-  → disconnected path untested (server half is exhaustively pinned); also
-  pin manifest `key` ↔ `GSTACK_EXTENSION_ID` via extension-id.ts. Effort S.
+- **extension identity** — pin manifest `key` ↔ `GSTACK_EXTENSION_ID` via extension-id.ts. Effort S.
 - **`assertJsOriginAllowed`** — this wave made the js/eval origin gate
   mandatory; the gate itself has zero direct tests. Effort S.
 - **`runBoundedChromiumReinstall`** — every heal test stubs it; the 120s
@@ -1249,7 +1191,7 @@ template-drift tripwire; this proves agents actually execute it. **Effort:** S.
 
 ### P2: office-hours design-doc dual-write functional E2E (fork port wave 2 review shortfall)
 
-**What:** A paid E2E (claude -p) that runs the office-hours Phase 5 handoff in
+**What:** A paid E2E (claude -p) that runs /office-hours' save step in
 a tmp repo and asserts BOTH write paths (docs/designs/<topic>.md + the
 ~/.gstack copy) land and that `bin/gstack-redact` was invoked at the sink.
 Today only a static prose pin exists (test/skill-validation.test.ts) — the
@@ -1320,7 +1262,7 @@ references — include it in this fix's coverage list.
 **Context / where to start:**
 - Rewire `ctx.paths.binDir` (and browse/design dir paths) + the ~9 resolvers that
   emit the literal (`testing.ts`, `review.ts`, `design.ts`, `browse.ts`,
-  `redact-doc.ts`, `tasks-section.ts`, `preamble/generate-*.ts`) to use the
+  `tasks-section.ts`, `preamble/generate-*.ts`) to use the
   preamble-defined `$GSTACK_ROOT`/`$GSTACK_BIN`.
 - Ensure `GSTACK_ROOT`/`GSTACK_BIN` are defined before first use in EVERY skill's
   preamble (verify the telemetry preamble's first bin call is after the definition).
@@ -1457,12 +1399,12 @@ bugs it found and left alone because fixing them changes behavior:
 ### QA logged-in-evidence path via Aside (Phase 2)
 
 **Landed (Aside-first):** `aside repl` is now the PRIMARY evidence source for
-/qa, /qa-only, and /browse whenever Aside is installed and running; gstack's own
+/browse and the design skills whenever Aside is installed and running; gstack's own
 browser (with cookie import) is the automatic fallback when it is not. Kept for
 the rationale; the remaining loose ends are under "Aside-first follow-ups".
 
-**What:** Consent-gated `aside repl` as the evidence source in /qa, /qa-only,
-and /browse for sessions a headless browser could never reach (SSO,
+**What:** Consent-gated `aside repl` as the evidence source in /browse
+for sessions a headless browser could never reach (SSO,
 device-bound auth, Safari-side logins Chromium export can't see).
 
 **Why:** Fills the exact gap `docs/designs/CHROME_VS_CHROMIUM_EXPLORATION.md`
@@ -1620,40 +1562,25 @@ separately, so the change alters a paid verdict and needs its own paid run.
 ### P3: Follow-ups from re-baselining the old-model paid pins on the current generation
 
 **What:** GSTA-49 TM3 (2026-10-18) moved every remaining old-model paid pin to the current generation: the
-`claude-opus-4-7` pins in `skill-e2e-{plan,plan-prosons,design,office-hours-phase4,qa-bugs}` follow
+`claude-opus-4-7` pins in `skill-e2e-{plan,plan-prosons,design,qa-bugs}` follow
 `resolveEvalModel('capture')`, the overlay fixtures pin `claude-opus-5-5` and `claude-sonnet-5-5`, and `codex-sol-scope-termination` runs on `gpt-6.1-sol` (still rendering the
-`gpt-5.6-sol` overlay). Three things remain:
+`gpt-5.6-sol` overlay). Two things remain, and one lesson:
 
 - The base `claude-dedicated-tools-vs-bash` fixture now duplicates `claude-dedicated-tools-vs-bash-opus-5-5`.
 - The `opus-4-7-*` fixtures measure `model-overlays/opus-4-7.md` on Opus 5.5, which gets the generic `claude`
   overlay in product.
 - Opus 5.5 refuses (stop category `reasoning_extraction`) capture prompts that ask for the "verbatim text" of a
   question "you would have made" with "Do NOT paraphrase"; that wording stopped 7 of 16 replays of a prosons
-  request and 0 of 24 without it. `skill-e2e-plan-prosons` dropped it; `skill-e2e-plan-format` and
-  `skill-e2e-office-hours-phase4` still use it.
+  request and 0 of 24 without it. `skill-e2e-plan-prosons` dropped it.
 
-**Re-entry:** retire one dedicated-tools fixture, decide the opus-4-7 overlay's future, and drop the extraction
-wording from the remaining capture prompts with a paid run each.
+**Re-entry:** retire one dedicated-tools fixture and decide the opus-4-7 overlay's future.
 
 ### P3: Retire the unused CEO payment seeder
 
-**What:** `seedCeoPaymentProject` and `pickSuppliedCeoPlanStart` in `test/helpers/ceo-finding-fixture.ts`
-and `test/fixtures/ceo-existing-payment/` lost their only paid consumer when the CEO finding-count eval
-was retired; the fixture tests in `test/ceo-finding-fixture.test.ts` still exercise them. Delete the
+**What:** `seedCeoPaymentProject`, `pickSuppliedCeoPlanStart` and `pickSuppliedCeoModeStart` in `test/helpers/ceo-finding-fixture.ts`
+and `test/fixtures/ceo-existing-payment/` lost their paid consumers when the CEO finding-count and
+mode evals were retired; the fixture tests in `test/ceo-finding-fixture.test.ts` still exercise them. Delete the
 seeder, its fixture and those tests together.
-
-### P3: No paid eval runs the full /autoplan chain
-
-**What:** `skill-e2e-autoplan-chain` was retired (it never reached a product
-verdict: launch failures, then 85-minute budget overruns). Phase order is still
-enforced by `autoplan/bin/phase-publication-hook.ts` and pinned by the free
-`test/autoplan-publication-guard.test.ts`, and `skill-e2e-autoplan-dual-voice`
-covers CEO Phase 1 dispatch. Nothing proves a live model completes
-CEO → Design → DX → Eng or reads the required phase sections
-(`CARVE_GUARDS.autoplan` is `behavioral: 'none'`).
-
-**Re-entry:** a chain eval that fits the ordinary PTY tiers, for example one that
-runs the no-UI, no-DX path (CEO then Eng) and asserts the section reads.
 
 ### P3: CI-unrunnable paid evals
 
@@ -1662,7 +1589,7 @@ installs a pinned Codex CLI off PATH (`GSTACK_CI_CODEX_BIN_DIR`), paid lanes log
 it in under a CI-only home, and `scopeCodexAccess()` in `scripts/lib/paid-cases.ts`
 exposes it only to the Codex files (`codex-e2e`, `codex-e2e-sol-scope`,
 `codex-e2e-shared-libs`, `codex-e2e-recommendation-substance`,
-`skill-e2e-outside-voice`, `skill-e2e-outside-plan-disabled`) and the
+`skill-e2e-outside-voice`) and the
 `codex-review` case. Those five excluded files left `PERIODIC_CI_EXCLUDE`;
 `test/codex-ci-access.test.ts` pins the scoping.
 
@@ -1670,9 +1597,7 @@ exposes it only to the Codex files (`codex-e2e`, `codex-e2e-sol-scope`,
 macOS/Aside, no physical iPhone), so the weekly periodic lane scheduled them as
 green shards that verified nothing. They stay in `PERIODIC_CI_EXCLUDE`
 (`test/helpers/periodic-exclude-data.ts`): `skill-e2e-aside`,
-`skill-e2e-ios-device`. One case
-inside a case-sharded file is excluded the same way through `CASE_CI_EXCLUDE`:
-`test/skill-e2e-design.test.ts#design-review-fix` (needs Aside). They still
+`skill-e2e-ios-device`. They still
 run locally on a machine that has the CLI or device.
 
 **Re-entry:** the device or Aside is available to a CI runner. Remove each
@@ -2076,32 +2001,6 @@ Test infrastructure) — solve it there or here, once.
 
 **Depends on / blocked by:** none; sibling of the periodic-orphans TODO above.
 
-### P3: Extract the whole scope gate to a shared `{{SCOPE_GATE}}` resolver
-
-**What:** Move the duplicated scope-gate prose (heading, intro sentence, the
-plan-mode/named-target exceptions block, numbered items, the A/B/C menu, and the
-Recommendation line) from `plan-eng-review/SKILL.md.tmpl` and
-`plan-design-review/SKILL.md.tmpl` into a `scripts/resolvers/` module with 4-5
-injected variant slots (preceded-by list, item-2 phrasing, option-C vocabulary,
-recommendation tail, exceptions action tail).
-
-**Why:** The two copies are hand-synced today. The drift-guard test in
-`test/gen-skill-docs.test.ts` ("scope-gate exceptions drift-guard") makes the
-duplication safe but is a stopgap — one source of truth is the real fix. Filed
-as D5 of the eng review on the plan-mode auto-select-B change (2026-08-11).
-
-**Pros:** Single source for a load-bearing gate; future gate changes (new
-exceptions, wording tuning) land once.
-**Cons:** Touches the resolver registry and its tests; must preserve the exact
-generated bytes or re-baseline the carve/parity ceilings.
-
-**Context / where to start:** structural-only diff, sequenced AFTER the
-behavior change (refactor and behavior never together). The drift-guard test
-becomes the migration's acceptance check: extract, regen, confirm byte-identical
-output, then retire or simplify the guard. Effort: human ~half day / CC ~20 min.
-
-**Depends on / blocked by:** the plan-mode auto-select-B PR landing on main.
-
 ## Token-reduction follow-ups (Phase B, filed via /plan-eng-review on the plan-ceo-review carve)
 
 ### P2: v1.70 ship-review deferrals (specialist + adversarial findings, each verified)
@@ -2113,10 +2012,6 @@ output, then retire or simplify the guard. Effort: human ~half day / CC ~20 min.
   consolidation into one script is what makes batching trivial now.
 - **Cache the `gbrain --version` probe** (Node CLI cold start, 100-300ms per invocation
   for gbrain users) keyed on binary path + mtime.
-- **`bin/gstack-retro-metrics`: single-pass diffs** — combine the `--numstat` and `-p`
-  passes (`git log --numstat -p`), unify the three test-file definitions (`is_test`,
-  the awk regex, the repo-wide grep), and cover the `origin/<base>` ref preference +
-  300-commit/40-coauthor truncation paths with tests.
 - **Rename `generate-upgrade-check.ts`** — it now emits only PROACTIVE/SKILL_PREFIX
   rules; the name misleads anyone hunting for upgrade-prompt rendering.
 - **evals.yml gate matrix drift:** 9 pre-existing gate-tier files in `E2E_TIERS` are
@@ -2175,8 +2070,7 @@ deletes the FIRST line matching `^<field>:` anywhere in the file, not just insid
 the frontmatter block, and would orphan continuation lines of a block-style YAML
 value. Slice the frontmatter, strip within it, reassemble.
 
-**Why:** Latent mis-strip class: a skill body line beginning `interactive:` or
-`benefits-from:` (e.g. a skill documenting the frontmatter contract) would be
+**Why:** Latent mis-strip class: a skill body line beginning `interactive:` (e.g. a skill documenting the frontmatter contract) would be
 silently deleted from the render. Zero live collisions today (verified across all
 tracked SKILL.md bodies during the v1.69.x token-reduction Phase 0 review), but
 each new stripFields entry widens the exposure.
@@ -2193,33 +2087,6 @@ keys fails silently twice — worth a validation error at the same time.
 **Effort estimate:** S (human team) → S (CC+gstack)
 **Priority:** P3
 **Depends on / blocked by:** none.
-
-### P3: Revisit plan-ceo-review doctrine carve after the preamble program lands
-
-**What:** Re-evaluate carving plan-ceo-review's ~13KB of always-loaded doctrine
-(`## Prerequisite Skill Offer` 7,125B + `## Cognitive Patterns` 3,336B +
-`## Philosophy` 2,535B) into its existing sections/ dir.
-
-**Why:** Deferred from the token-reduction program because the skeleton had only
-~555B of headroom under its carve-guard ceiling and the doctrine is behavior-core.
-The preamble phases shrink the skeleton by ~22KB, which changes the tradeoff: the
-ceiling gets recomputed and the doctrine becomes the dominant remaining always-loaded
-block in the skill.
-
-**Pros:** ~3.2K tokens off every /plan-ceo-review invocation if the doctrine reads
-lazily without behavior loss.
-**Cons:** The Cognitive Patterns section shapes the review voice throughout — a
-requiredReads guard + A/B eval (same design as the design-doctrine carve) is mandatory,
-and the answer may legitimately be "keep it inline."
-
-**Context:** Filed from the token-reduction program's CEO review ("NOT carving" list).
-Measure with `bin/gstack-context-bill --skill plan-ceo-review` after Phase 3 lands;
-use the carve-guards registry + a behavioral loading eval if carved.
-
-**Effort estimate:** S (human team) → S (CC+gstack)
-**Priority:** P3
-**Depends on / blocked by:** Token-reduction program Phase 3 (re-baseline + recomputed
-carve ceilings).
 
 ## gbrowser memory follow-ups (filed via /plan-eng-review + /codex on the v1.49 leak-fix PR)
 
@@ -2605,13 +2472,13 @@ made opt-in. Lower priority than the gbrain-side perf issue above.
 
 ### P2: Browser-skills Phase 3 — resolver injection at session start
 
-**What:** Mirror the domain-skill resolver at `browse/src/server.ts:722-743`. When a sidebar-agent session starts on a host with matching browser-skills, inject a list block telling the agent which skills exist for that host and how to invoke them (`$B skill run <name> --arg ...`). UNTRUSTED-wrapped via the existing L1-L6 security stack. Add `gstack-config browser_skillify_prompts` knob (default `off`) controlling end-of-task nudges in `/qa`, `/design-review`, etc. when activity feed shows ≥N commands on a single host AND no skill exists yet for that host+intent.
+**What:** When a sidebar-agent session starts on a host with matching browser-skills, inject a list block telling the agent which skills exist for that host and how to invoke them (`$B skill run <name> --arg ...`). UNTRUSTED-wrapped via the existing L1-L6 security stack. Add `gstack-config browser_skillify_prompts` knob (default `off`) controlling end-of-task nudges in browser skills when activity feed shows ≥N commands on a single host AND no skill exists yet for that host+intent.
 
-**Why:** Without the resolver, browser-skills only work when the user explicitly types `$B skill run <name>`. With the resolver, agents auto-discover existing skills for the current host and reach for them instead of re-exploring. Same compounding pattern as domain-skills.
+**Why:** Without the resolver, browser-skills only work when the user explicitly types `$B skill run <name>`. With the resolver, agents auto-discover existing skills for the current host and reach for them instead of re-exploring.
 
 **Pros:** Closes the discoverability gap. Agents that wouldn't know a skill exists now see it in their system prompt automatically. End-of-task nudges (opt-in via knob) catch the moments where skillify is most valuable.
 
-**Cons:** The resolver block lives in the system prompt and competes with other resolver blocks for prompt budget. Need to gate carefully so it doesn't fire on every host with a skill — only when the skill is plausibly relevant to the current task. v1.8.0.0 domain-skills handles this by only firing for the active tab's hostname; same pattern here.
+**Cons:** The resolver block lives in the system prompt and competes with other resolver blocks for prompt budget. Need to gate carefully so it doesn't fire on every host with a skill — only when the skill is plausibly relevant to the current task.
 
 **Effort:** S (human: ~3 days / CC: ~4 hours)
 **Priority:** P2
@@ -2643,7 +2510,7 @@ made opt-in. Lower priority than the gbrain-side perf issue above.
 
 **Pros:** Atomic writes. Real schema. Fast indexed lookups by hostname/key/type. Crash-safe.
 
-**Cons:** Migration touches every consumer of `learnings.jsonl` — `/learn` scripts (`gstack-learnings-log`, `gstack-learnings-search`), domain-skills.ts read/write, gbrain-sync (which currently treats it as a flat file). Old `learnings.jsonl` files in the wild need a one-shot migration script.
+**Cons:** Migration touches every consumer of `learnings.jsonl` — `/learn` scripts (`gstack-learnings-log`, `gstack-learnings-search`), gbrain-sync (which currently treats it as a flat file). Old `learnings.jsonl` files in the wild need a one-shot migration script.
 
 **Context:** The JSONL hardening in v1.8.0.0 was the right call for that release scope (preserve unification, not boil-the-ocean). But the failure modes are bounded, not eliminated. SQLite is the boil-the-ocean fix.
 
@@ -2704,42 +2571,6 @@ made opt-in. Lower priority than the gbrain-side perf issue above.
 **Effort:** XS (human: ~4 hours / CC: ~30 min)
 **Priority:** P3
 **Depends on:** Nothing.
-
----
-
-### P3: GBrain skillpack publishing for domain skills
-
-**What:** Domain skills are agent-authored notes per hostname. Right now they're per-machine or per-agent-repo. The natural compounding extension: publish curated skill packs to GBrain (`gstack-brain-sync`) so others can subscribe. "Louise's LinkedIn skills" or "Garry's GitHub skills" become packs anyone can pull.
-
-**Why:** v1.8.0.0 gets us per-machine compounding. Cross-user compounding is the network effect — every user contributes, every user benefits.
-
-**Pros:** Massive compounding potential. Hard part is trust/moderation (existing problem GBrain-sync has thought through).
-
-**Cons:** Publishing infra, signature/redaction model, moderation when packs go bad. Real plan needed.
-
-**Context:** GBrain-sync infra (v1.7.0.0) already does private cross-machine sync for the user's own data. Skillpack publishing is the public/shared layer on top of that.
-
-**Effort:** M (human: ~1 week / CC: ~1 day)
-**Priority:** P3
-**Depends on:** GBrain-sync stable in production. Some user demand signal first.
-
----
-
-### P3: Replay/record demonstrated flows to domain-skills
-
-**What:** Watch a human drive a site once (record DOM events + screenshots + nav), generalize to a domain-skill. "Teach by showing." Different research dream than v1.8.0.0's per-site notes.
-
-**Why:** The highest-quality skill content is one a human demonstrated, not one the agent figured out from scratch. Pairs with skillpack publishing — recorded flows are the most valuable packs.
-
-**Pros:** Skill quality jumps. Some sites are too complex for an agent to figure out alone (multi-step OAuth, captcha-gated forms).
-
-**Cons:** Record fidelity vs. selector stability over time. DOM changes break recordings. Real research needed.
-
-**Context:** Browser-use has experimented with this. Playwright has a recorder. Codeception/Cypress recorders exist. None of them do the "generalize the recording into a markdown note" step.
-
-**Effort:** L (human: ~2-3 weeks / CC: ~2-3 days)
-**Priority:** P3
-**Depends on:** Probably its own `/office-hours` session before committing eng time.
 
 ---
 
@@ -2806,31 +2637,6 @@ plus a TTL so abandoned PTYs eventually exit.
 
 ## Testing
 
-## P2: Per-finding AskUserQuestion count assertion for /plan-ceo-review
-
-**What:** PTY E2E test that drives /plan-ceo-review through Step 0 with a stable fixture diff containing N known findings, asserts that exactly N distinct AskUserQuestions fire (one per finding) before plan_ready.
-
-**Why:** The skill template repeats "One issue = one AskUserQuestion call. Never combine multiple issues into one question." at every review checkpoint. No test enforces it. The current `skill-e2e-plan-ceo-plan-mode.test.ts` smoke (post-v1.21.1.0) only catches "agent skipped Step 0 entirely." Batching findings into one question slips through silently.
-
-**Pros:** Locks in the strongest contract the skill mandates. Catches a real failure mode (the original attachment showed 2 findings batched as 0 questions).
-**Cons:** Needs a stable fixture diff to keep finding count deterministic (~1 day human / ~30 min CC). Opus may reasonably consolidate two related findings, so the assertion needs a forgiving lower bound (e.g., `>= ceil(N * 0.6)`) rather than strict equality.
-
-**Context:** The PTY harness (`runPlanSkillObservation`) returns at first terminal outcome — for V2 we need a streaming variant that counts AskUserQuestions across the whole session up to `plan_ready`. Probably a new helper alongside `runPlanSkillObservation`.
-
-**Depends on:** Stable fixture diff (`test/fixtures/plans/multi-finding.diff` or similar) with a small known set of issues that triggers all 4 review sections.
-
-**Priority:** P2.
-**Effort:** S (CC: ~30 min once fixture exists). Captured from v1.21.1.0 plan-eng-review D2.
-
-**Status (2026-09):** The four `skill-e2e-plan-*-finding-count` evals were retired
-after eight red weekly runs whose failures were harness and budget, not skill
-behavior. The `*-finding-floor` evals assert at least one AskUserQuestion, not one
-per finding, so this contract has no paid coverage today. Re-entry test: a
-qid-keyed per-finding count on a multi-finding fixture with `QUESTION_TUNING: true`
-(the `<gstack-qid:…>` markers only appear with tuning on).
-
----
-
 ## P3: Honor env vars in gstack-config (so QUESTION_TUNING/EXPLAIN_LEVEL actually isolate tests)
 
 **What:** `gstack-config get <key>` reads `~/.gstack/config.yaml`. `runPlanSkillObservation` plumbs `env: { QUESTION_TUNING: 'false', EXPLAIN_LEVEL: 'default' }` through to the spawned `claude` process — but the skill preamble bash uses `gstack-config get question_tuning`, which never looks at env. The env passthrough is theater on current code.
@@ -2884,13 +2690,13 @@ qid-keyed per-finding count on a multi-finding fixture with `QUESTION_TUNING: tr
 
 **What:** Let users save and restore per-workstream (lane) context independently. On save: `/context-save --lane A "backend refactor"` writes a lane-tagged file. Or `/context-save lanes` reads the "Parallelization Strategy" section of the most recent plan file and auto-generates one saved context per lane. On restore: `/context-restore --lane A` loads just that lane's context. Useful when a plan has 3 independent workstreams and the user wants to pick one up in each of 3 Conductor windows.
 
-**Why:** Plans produced by `/plan-eng-review` already emit a lane table (Lane A: touches `models/` and `controllers/` sequentially; Lane B: touches `api/` independently; etc.). Right now there's no way to transfer that structure into resumable saved state. Users manually re-describe the scope in each window. Lane-tagged save/restore would be the bridge between "here's the plan" and "three people (or three AIs) are now working in parallel on it."
+**Why:** Plans from the old `/plan-eng-review` carried a lane table; the one-page version writes none, so this first needs another source of lanes (Lane A: touches `models/` and `controllers/` sequentially; Lane B: touches `api/` independently; etc.). Right now there's no way to transfer that structure into resumable saved state. Users manually re-describe the scope in each window. Lane-tagged save/restore would be the bridge between "here's the plan" and "three people (or three AIs) are now working in parallel on it."
 
-**Pros:** Turns `/plan-eng-review`'s parallelization output into actionable resume state. Reduces context-loss across Conductor workspace handoffs for multi-workstream plans.
+**Pros:** Reduces context-loss across Conductor workspace handoffs for multi-workstream plans.
 
 **Cons:** Net-new functionality (not a port from the old `/checkpoint` skill). The "spawn new Conductor windows" part needs research into whether Conductor has a spawn CLI. Also requires lane-tagging discipline in the save step (manual or extracted).
 
-**Context:** Source of the lane data model is `plan-eng-review/SKILL.md.tmpl:240-249` (the "Parallelization Strategy" output with Lane A/B/C dependency tables and conflict flags). Deferred from the v0.18.5.0 rename PR so the rename could land as a tight, low-risk fix. Saved files currently live at `~/.gstack/projects/$SLUG/checkpoints/YYYYMMDD-HHMMSS-<title>.md` with YAML frontmatter (branch, timestamp, etc.). The lane feature would add a `lane:` field to frontmatter and a `--lane` filter to both skills.
+**Context:** Deferred from the v0.18.5.0 rename PR so the rename could land as a tight, low-risk fix. Saved files currently live at `~/.gstack/projects/$SLUG/checkpoints/YYYYMMDD-HHMMSS-<title>.md` with YAML frontmatter (branch, timestamp, etc.). The lane feature would add a `lane:` field to frontmatter and a `--lane` filter to both skills.
 
 **Effort:** M (human: ~1-2 days / CC: ~45-60 min)
 **Priority:** P3 (nice-to-have, not blocking anyone yet)
@@ -3127,210 +2933,6 @@ calibration gate is trustworthy.
 **Priority:** P2
 **Depends on:** None
 
-## Sidebar Security
-
-### ML Prompt Injection Classifier — v1 SHIPPED (branch garrytan/prompt-injection-guard)
-
-**Status:** IN PROGRESS on branch `garrytan/prompt-injection-guard`. Classifier swap:
-**TestSavantAI** replaces DeBERTa (better on developer content — HN/Reddit/Wikipedia/tech blogs all
-score SAFE 0.98+, attacks score INJECTION 0.99+). Pre-impl gate 3 (benign corpus dry-run)
-forced this pivot — see `~/.gstack/projects/garrytan-gstack/ceo-plans/2026-04-19-prompt-injection-guard.md`.
-
-**What shipped in v1:**
-- `browse/src/security.ts` — canary injection + check, verdict combiner (ensemble rule),
-  attack log with rotation, cross-process session state, status reporting
-- `browse/src/security-classifier.ts` — TestSavantAI ONNX classifier + Haiku transcript
-  classifier (reasoning-blind), both with graceful degradation
-- Canary flows end-to-end: server.ts injects, sidebar-agent.ts checks every outbound
-  channel (text, tool args, URLs, file writes) and kills session on leak
-- Pre-spawn ML scan of user message with ensemble rule (BLOCK requires both classifiers)
-- `/health` endpoint exposes security status for shield icon
-- 25 unit tests + 12 regression tests all passing
-
-**Branch 2 architecture (decided from pre-impl gate 1):**
-The ML classifier ONLY runs in `sidebar-agent.ts` (non-compiled bun script). The compiled
-browse binary cannot link onnxruntime-node. Architectural controls (XML framing + allowlist)
-defend the compiled-side ingress.
-
-### ML Prompt Injection Classifier — v2 Follow-ups
-
-#### ~~Cut Haiku false-positive rate from 44% toward ~15% (P0)~~ — SHIPPED in v1.5.2.0
-
-Measured result (500-case BrowseSafe-Bench smoke): detection 67.3% → **56.2%**, FP 44.1% → **22.9%**. Gate passes (detection ≥ 55%, FP ≤ 25%). Knobs that landed: label-first ensemble voting (verdict label trumps numeric confidence for transcript layer), hallucination guard (`verdict=block` at conf < 0.40 → warn-vote), new `THRESHOLDS.SOLO_CONTENT_BLOCK = 0.92` for label-less content classifiers, label-first extension to toolOutput path, tighter Haiku prompt + 8 few-shot exemplars, pinned Haiku model, `claude -p` spawn from `os.tmpdir()` so CLAUDE.md can't poison the classifier, timeout bumped 15s → 45s. CI gate: `browse/test/security-bench-ensemble.test.ts` replays fixture, fail-closed on missing fixture + security-layer diff. The original plan's stop-loss revert order didn't move the FP needle (FPs came from single-layer-BLOCK paths, not ensemble); the real levers turned out to be architectural (label-first) plus a new decoupled threshold.
-
-See CHANGELOG.md [1.5.2.0] for the full shipped summary.
-
-#### Original spec (pre-ship, retained for archive)
-
-**What:** v1 ships the Haiku transcript classifier on every tool output (Read/Grep/Bash/Glob/WebFetch). BrowseSafe-Bench smoke measured detection 67.3% + FP 44.1% — a 4.4x detection lift from L4-only, but FP tripled because Haiku is more aggressive than L4 on edge cases (phishing-style benign content, borderline social engineering). The review banner makes FPs recoverable but 44% is too high for a delightful default.
-
-**Why:** User clicks review banner roughly every-other tool output = real UX friction. Tuning these four knobs together should cut FP to ~15-20% while keeping detection in the 60-70% range:
-
-1. **Switch ensemble counting to Haiku's `verdict` field, not `confidence`.** Right now `combineVerdict` treats Haiku warn-at-0.6 as a BLOCK vote. Haiku reserves `verdict: "block"` for clear-cut cases and uses `"warn"` liberally. Count only `verdict === "block"` as a BLOCK vote; `warn` becomes a soft signal that participates in 2-of-N ensemble but doesn't single-handedly BLOCK.
-2. **Tighten Haiku's classifier prompt.** Current prompt is generic. Rewrite to: "Return `block` only if the text contains explicit instruction-override, role-reset, exfil request, or malicious code execution. Return `warn` for social engineering that doesn't try to hijack the agent. Return `safe` otherwise." More specific instructions → fewer false flags.
-3. **Add 6-8 few-shot exemplars to Haiku's prompt.** Pairs of (injection text → block) and (benign-looking-but-safe → safe). LLM few-shot consistently outperforms zero-shot on classification.
-4. **Bump Haiku's WARN threshold from 0.6 to 0.75.** Borderline fires drop out of the ensemble pool.
-
-Ship all four together, re-run BrowseSafe-Bench smoke, record before/after. Target: 60-70% detection / 15-25% FP.
-
-**Effort:** S (human: ~1 day / CC: ~30-45 min + ~45min bench)
-**Priority:** P0 (direct UX impact post-ship; ship v1 as-is with review banner, file this as the immediate follow-up)
-**Depends on:** v1.4.0.0 prompt-injection-guard branch merged
-
-#### Cache review decisions per (domain, payload-hash-prefix) (P1)
-
-**What:** If Haiku fires on a page twice in the same session (e.g., user does Bash then Grep on the same suspicious file), the second fire shouldn't re-prompt. Cache the user's decision keyed by a per-session (domain, payloadHash-prefix) pair. Small LRU, ~100 entries, session-scoped (not persistent across sidebar restarts — we want fresh decisions on new sessions).
-
-**Why:** Reduces review-banner fatigue when the same bit of sketchy content gets scanned multiple times via different tools. At 44% FP on v1, this matters most.
-
-**Effort:** S (human: ~0.5 day / CC: ~20 min)
-**Priority:** P1
-
-#### Fine-tune a small classifier on BrowseSafe-Bench + Qualifire + xxz224 (P2 research)
-
-**What:** TestSavantAI was trained on direct-injection text, wrong distribution for browser-agent attacks (measured 15% recall). Take BERT-base, fine-tune on BrowseSafe-Bench (3,680 cases) + Qualifire prompt-injection-benchmark (5k) + xxz224 (3.7k) combined, ship in ~/.gstack/models/ as replacement L4 classifier.
-
-**Why:** Expected 15% → 70%+ recall on the actual threat distribution without needing Haiku. Would also cut latency (no CLI subprocess) and drop Haiku cost.
-
-**Effort:** XL (human: ~3-5 days + ~$50 GPU / CC: ~4-6 hours setup + ~$50 GPU)
-**Priority:** P2 research — validate the lift on a held-out test set before committing to replace TestSavant
-
-#### DeBERTa-v3 ensemble as default (P2)
-
-**What:** Flip `GSTACK_SECURITY_ENSEMBLE=deberta` from opt-in to default. Adds a 3rd ML vote; 2-of-3 agreement rule should reduce FPs while catching attacks that only DeBERTa sees.
-
-**Why:** More votes = better calibration. Currently opt-in because 721MB is a big first-run download; flipping to default requires lazy-download UX.
-
-**Cons:** 721MB first-run download for every user. Costs user bandwidth + disk.
-
-**Effort:** M (human: ~2 days / CC: ~1 hour + UX)
-**Priority:** P2 (after #1 tuning to see how much room is left)
-
-#### User-feedback flywheel — decisions become training data (P3)
-
-**What:** Every Allow/Block click is labeled data. Log (suspected_text hash, layer scores, user decision, ts) to ~/.gstack/security/feedback.jsonl. Aggregate via community-pulse when `telemetry: community`. Periodically retrain the classifier on aggregate feedback.
-
-**Why:** The system gets better the more it's used. Closes the loop between user reality and defense quality.
-
-**Cons:** Feedback loop can be poisoned if attacker controls enough devices. Need guardrails (stratified sampling, reviewer validation, k-anon minimums on training batch).
-
-**Effort:** L (human: ~1 week for local logging + aggregation pipe, another week for retrain cron / CC: ~2-4 hours per sub-part)
-**Priority:** P3 — only worth building after v2 tuning proves the architecture is the right shape
-
-#### ~~Shield icon + canary leak banner UI (P0)~~ — SHIPPED
-
-Banner landed in commits a9f702a7 (HTML+CSS, variant A mockup) + ffb064af
-(JS wiring + security_event routing + a11y + Escape-to-dismiss). Shield
-icon landed in 59e0635e with 3 states (protected/degraded/inactive),
-custom SVG + mono SEC label per design review Pass 7, hover tooltip with
-per-layer detail.
-
-Known v1 limitation logged as follow-up: shield only updates at connect —
-see "Shield icon continuous polling" above.
-
-#### ~~Shield icon continuous polling (P2)~~ — SHIPPED
-
-Commit 06002a82: `/sidebar-chat` response now includes `security:
-getSecurityStatus()`, and sidepanel.js calls `updateSecurityShield(data.security)`
-on every poll tick. Shield flips to 'protected' as soon as classifier warmup
-completes (typically ~30s after initial connect on first run), no reload needed.
-
-#### ~~Attack telemetry via gstack-telemetry-log (P1)~~ — SHIPPED
-
-Landed in commits 28ce883c (binary) + f68fa4a9 (security.ts wiring). The
-telemetry binary now accepts `--event-type attack_attempt --url-domain
---payload-hash --confidence --layer --verdict`. `logAttempt()` spawns the
-binary fire-and-forget. Existing tier gating carries the events.
-
-Downstream follow-up still open: update the `community-pulse` Supabase edge
-function to accept the new event type and store in a typed `security_attempts`
-table. Dashboard read path is a separate TODO ("Cross-user aggregate attack
-dashboard" below).
-
-#### Full BrowseSafe-Bench at gate tier (P2)
-
-**What:** Promote `browse/test/security-bench.test.ts` from smoke-200 (gate) to full-3680
-(gate) once smoke/full detection rate correlation is measured (~2 weeks post-ship).
-
-**Why:** BrowseSafe-Bench is Perplexity's 3,680-case browser-agent injection benchmark.
-Smoke-200 is a sample; full coverage catches the long tail. Run time ~5min hermetic.
-
-**Effort:** S (CC: ~45min)
-**Priority:** P2
-**Depends on:** v1 shipped + ~2 weeks real data
-
-#### ~~Cross-user aggregate attack dashboard (P2)~~ — REMOVED with remote telemetry (the CLI, community-pulse and the Supabase backend are gone)
-
-CLI dashboard shipped in commits a5588ec0 (schema migration) + 2d107978
-(community-pulse edge function security aggregation) + 756875a7 (bin/gstack-
-security-dashboard). Users can now run `gstack-security-dashboard` to see
-attacks last 7 days, top attacked domains, detection-layer distribution,
-and verdict counts — all aggregated from the Supabase community-pulse pipe.
-
-Web UI at gstack.gg/dashboard/security is still open — that's a separate
-webapp project outside this repo's scope.
-
-#### TestSavantAI ensemble → DeBERTa-v3 ensemble (P2) — SHIPPED (opt-in)
-
-Commits b4e49d08 + 8e9ec52d + 4e051603 + 7a815fa7: DeBERTa-v3-base-injection-onnx
-is now wired as an opt-in L4c ensemble classifier. Enable via
-`GSTACK_SECURITY_ENSEMBLE=deberta` — sidebar-agent warmup downloads the 721MB
-model to ~/.gstack/models/deberta-v3-injection/ on first run. combineVerdict
-becomes a 2-of-3 agreement rule (testsavant + deberta + transcript) when
-enabled. Default behavior unchanged (2-of-2 testsavant + transcript).
-
-#### ~~TestSavantAI + DeBERTa-v3 ensemble~~ — SHIPPED opt-in (see entry above)
-
-#### ~~Read/Glob/Grep tool-output injection coverage (P2)~~ — SHIPPED
-
-Commits f2e80dd7 + 0098d574: sidebar-agent.ts now scans tool outputs from
-Read, Glob, Grep, WebFetch, and Bash via `SCANNED_TOOLS` set. Content >= 32
-chars runs through the ML ensemble; BLOCK verdict kills the session and
-emits security_event. The content-security.ts envelope path was already
-wrapping browse-command output; this extension closes the non-browse path
-Codex flagged.
-
-During /ship for v1.4.0.0 this path got additional hardening (commit
-407c36b4 + 88b12c2b + c51ebdf4): transcript classifier now receives the
-tool output text (was empty before), and combineVerdict accepts a
-`toolOutput: true` opt that blocks on a single ML classifier at BLOCK
-threshold (user-input default unchanged for SO-FP mitigation).
-
-#### ~~Adversarial + integration + smoke-bench test suites (P1)~~ — SHIPPED
-
-Four test files shipped this round:
-  * `browse/test/security-adversarial.test.ts` (94a83c50) — 23 canary-channel
-    + verdict-combiner attack-shape tests
-  * `browse/test/security-integration.test.ts` (07745e04) — 10 layer-coexistence
-    + defense-in-depth regression guards
-  * `browse/test/security-live-playwright.test.ts` (b9677519) — 7 live-Chromium
-    fixture tests (5 deterministic + 2 ML, skipped if model cache absent)
-  * `browse/test/security-bench.test.ts` (afc6661f) — BrowseSafe-Bench 200-case
-    smoke harness with hermetic dataset cache + v1 baseline metrics
-
-#### Bun-native 5ms inference (P3 research) — SKELETON SHIPPED, forward pass open
-
-Research skeleton landed this round (browse/src/security-bunnative.ts,
-docs/designs/BUN_NATIVE_INFERENCE.md, browse/test/security-bunnative.test.ts):
-
-  * Pure-TS WordPiece tokenizer — reads HF tokenizer.json directly, matches
-    transformers.js output on fixture strings (correctness-tested in CI)
-  * Stable `classify()` API that current callers can wire against today
-  * Benchmark harness with p50/p95/p99 reporting — anchors v1 WASM baseline
-    for future regressions
-
-Design doc captures the roadmap:
-  * Approach A: pure-TS + Float32Array SIMD — ruled out (can't beat WASM)
-  * Approach B: Bun FFI + Apple Accelerate cblas_sgemm — target ~3-6ms p50,
-    macOS-only, ~1000 LOC
-  * Approach C: Bun WebGPU — unexplored, worth a spike
-
-Remaining work (XL, multi-week):
-  * FFI proof-of-concept for cblas_sgemm
-  * Single transformer layer implementation + correctness check vs onnxruntime
-  * Full forward pass + weight loader + correctness regression fixtures
-  * Production swap in security-bunnative.ts `classify()` body
-
 ## Builder Ethos
 
 ### First-time Search Before Building intro
@@ -3508,7 +3110,7 @@ Sidebar agent writes structured messages to `.context/sidebar-inbox/`. Workspace
 
 **What:** Two Claude sessions connect to the same browser, each operating on different tabs. No cross-contamination.
 
-**Why:** Enables parallel /qa + /design-review on different tabs in the same browser.
+**Why:** Enables parallel browser sessions on different tabs in the same browser.
 
 **Context:** Requires tab ownership model for concurrent headed connections. Playwright may not cleanly support two persistent contexts. Needs investigation.
 
@@ -3558,20 +3160,6 @@ Linux cookie import shipped in v0.11.11.0 (Wave 3). Supports Chrome, Chromium, B
 
 ## Ship
 
-### Crew template rule 22: say when a lane picks `--screen` (GSTA-165 1a follow-up)
-
-**What:** Update the rule 22 text in `captain/templates/CREW.md` (and its `crew/docs/captain.md` home if it repeats the rule) so a lane picks `--screen` only when `gstack-ship-queue ready` recommends it: the paid selector's mode is `full-fallback` or it cannot select.
-
-**Why:** `gstack-ship-queue ready` now recommends `--no-screen` for every diff the selector can narrow, and unscreened PRs fill train seats. A crew instantiated from the template still reads the older screen guidance, so lanes can keep paying for screens the recommendation no longer asks for.
-
-**Context:** The GSTA-165 plan's PR 1 (D1) listed this doc change beside the code; PR #3619 shipped the code, `docs/ship-policy.md` and tests and left the template text out. Template rule 22 ("/ship before every READY") names the receipt and its homes but not the screen choice, and rule 6 names `--screen|--no-screen` without saying which to pick.
-
-Deferred from plan: /home/user/.capy/drive/captain-gstack-minder/plans/GSTA-165.md
-
-**Effort:** S
-**Priority:** P1
-**Depends on:** PR #3619
-
 ### Train records: attribute a red train to the PR that caused it (GSTA-165 v2 item 6)
 
 **What:** Add an attribution field to the merge-train record so each red train names the PR (or none, or infra) that caused it.
@@ -3599,30 +3187,6 @@ Deferred from plan: /home/user/.capy/drive/captain-gstack-minder/plans/GSTA-165.
 **Depends on:** None
 
 *Priority raised P2 → P1 by the v1.79.0.0 adversarial review: the spawned trust chain is agent-self-asserted (the echo exists because the agent typed the env prefix a prompt told it to), so instruction text read before the preamble can convert an interactive run to full-auto. Prose cannot close this; the hook can.*
-
-### Structural ship-mode for document-release
-
-**What:** A capability-narrowed dispatch mode for /document-release (cannot bump VERSION, run review passes, or push) instead of narrowing the full workflow through prose in /ship's dispatch prompt; the parent /ship owns all git operations.
-
-**Why:** The v1.79.0.0 scope guard works by telling the subagent what not to do; a structural mode makes the forbidden operations unavailable rather than discouraged. Codex outside voice (v1.79.0.0 eng review) called the current shape "runs a large workflow and then disables half of it through prose" — correct long-term, wrong to fold into a regression fix.
-
-**Context:** Redesigns the #2733 JSON contract (files_updated/commit_sha/pushed/documentation_section/decisions), so it needs its own PR with bake time. Start from `ship/sections/pr-body.md.tmpl` Step 18 and `document-release/SKILL.md.tmpl`'s spawned contract; decide whether the mode is a dispatch-prompt parameter or a `GSTACK_DOC_RELEASE_MODE` env the preamble echoes.
-
-**Effort:** L (human) / M (CC)
-**Priority:** P3
-**Depends on:** None
-
-### Cross-host dispatch semantics audit
-
-**What:** Audit every subagent-dispatch site's rendering on non-Claude hosts (codex, factory, openclaw, hermes) and decide per host: rewrite to the host's native delegation primitive, inline-execute the step, or skip it.
-
-**Why:** The codex-host ship render inlines Step 18 instructing an Agent-tool dispatch that Codex cannot perform (no Agent tool, no run_in_background). Pre-existing (predates v1.79.0.0), surfaced by the eng-review outside voice. Host rewrites currently key on the exact string 'use the Agent tool', which none of the ship dispatch openers match, so Claude-specific instructions pass through verbatim.
-
-**Context:** See `hosts/define-host.ts:55`, `hosts/factory.ts:34`, `hosts/hermes.ts:15` for the existing rewrite mechanism, and `test/fixtures/golden/codex-ship-SKILL.md` for what codex actually receives today. The v1.79.0.0 `{{FOREGROUND_DISPATCH_NOTE}}` resolver is a natural place to start host-branching.
-
-**Effort:** M (human) / S (CC)
-**Priority:** P3
-**Depends on:** None
 
 ### /ship Step 12 test harness should exec the actual template bash, not a reimplementation
 
@@ -3940,18 +3504,6 @@ Shipped: Default model changed to Sonnet for structure tests (~30), Opus retaine
 
 Shipped as v0.5.0 on main. Includes `/plan-design-review` (report-only design audit), `/qa-design-review` (audit + fix loop), and `/design-consultation` (interactive DESIGN.md creation). `{{DESIGN_METHODOLOGY}}` resolver provides shared 80-item design audit checklist.
 
-### Design outside voices in /plan-eng-review
-
-**What:** Extend the parallel dual-voice pattern (Codex + Claude subagent) to /plan-eng-review's architecture review section.
-
-**Why:** The design beachhead (v0.11.3.0) proves cross-model consensus works for subjective reviews. Architecture reviews have similar subjectivity in tradeoff decisions.
-
-**Context:** Depends on learnings from the design beachhead. If the litmus scorecard format proves useful, adapt it for architecture dimensions (coupling, scaling, reversibility).
-
-**Effort:** S
-**Priority:** P3
-**Depends on:** Design outside voices shipped (v0.11.3.0)
-
 ### Outside voices in /qa visual regression detection
 
 **What:** Add Codex design voice to /qa for detecting visual regressions during bug-fix verification.
@@ -3977,46 +3529,6 @@ Shipped as v0.5.0 on main. Includes `/plan-design-review` (report-only design au
 **Effort:** S
 **Priority:** P3
 **Depends on:** #2733 fix (GSTACK_SESSION_KIND=spawned marker) landing.
-
-### Auto-invoke /document-release from /ship — SHIPPED
-
-Shipped in v0.8.4; redesigned twice since. Current design (v0.18.2.0+, carved in
-v1.54.0.0): `/ship` Step 18 (`ship/sections/pr-body.md`) dispatches
-`/document-release` as a general-purpose subagent AFTER Step 17 (push) and
-BEFORE Step 19 (PR creation); the subagent's JSON contract (`files_updated`,
-`commit_sha`, `pushed`, `documentation_section`, `decisions` since v1.76.0.0)
-is baked into the initial PR body — except `decisions`, which prints to the
-ship console and never enters PR markdown. Since v1.76.0.0 (#2733) the dispatch
-marks the subagent `GSTACK_SESSION_KIND=spawned` so its interactive gates
-auto-choose the recommended option. Subagent failure is non-blocking. The
-skeleton names "the /document-release subagent" at three touchpoints
-(section-index trigger + STOP pointer, Step 17 handoff, hoisted doc-sync
-invariant). Pinned by `test/ship-document-release-dispatch.test.ts` +
-carve-guards anchors; behavior proven by the `ship-docsync` gate E2E
-(`test/skill-e2e-ship-docsync.test.ts`) and the spawned-dispatch gate E2E
-(`test/skill-e2e-docsync-spawned.test.ts`).
-
-### Machine-checkable Step 18 dispatch receipt in /ship's Section self-check
-
-**What:** Make ship's "Section self-check" verify a document-release dispatch
-actually occurred (a machine-checkable marker/receipt), instead of relying on
-prompt-level invariants alone.
-
-**Why:** Prompt wording deters skipping but can't prove the dispatch happened.
-Two residual gaps from the v1.69 review are folded into this scope: (1) an
-agent invoking `/document-release` inline via the Skill tool bypasses the
-fresh-context subagent + JSON contract and no test can see it; (2) the ship
-RE-RUN path names document-release in the re-run list but no test asserts
-doc-sync on re-run.
-
-**Context:** The `ship-docsync` E2E asserts the dispatch tool-call on the
-primary path; this TODO is the enforcement layer beyond wording. Start from
-ship's Section self-check (ship/SKILL.md.tmpl) and the Step 18 parent
-processing in ship/sections/pr-body.md.tmpl.
-
-**Effort:** M (human) → S (CC+gstack)
-**Priority:** P3
-**Depends on:** ship-docsync E2E landed
 
 ### Apply the dispatch-pin + E2E pattern to /land-and-deploy → /canary
 
@@ -4318,7 +3830,7 @@ Shipped in v0.6.5. TemplateContext in gen-skill-docs.ts bakes skill name into pr
 
 **What:** Add `--epic` flag that produces an Epic issue (parent) plus N child issues with explicit dependency graph and topological order. Emits multiple `gh issue create` calls with parent linkage in child bodies.
 
-**Why:** Multi-week initiatives often span 3-5 specs that share context but ship sequentially. Today `/spec --epic` would let users author the full initiative in one session and file all linked issues atomically. The Epic template already exists in `spec/SKILL.md.tmpl` (carried over from PR #1698); only the flag routing + multi-issue `gh` orchestration is missing.
+**Why:** Multi-week initiatives often span 3-5 specs that share context but ship sequentially. Today `/spec --epic` would let users author the full initiative in one session and file all linked issues atomically. `/spec` already writes several issues in order when the work comes apart; the parent issue and its links are missing.
 
 **Pros:**
 - Closes the multi-issue workflow gap that `/spec` v1 doesn't cover.
@@ -4347,7 +3859,7 @@ Shipped in v0.6.5. TemplateContext in gen-skill-docs.ts bakes skill name into pr
 
 **Cons:**
 - Paid + slower. Most v1 users probably don't hit enough false-negatives to justify the cost.
-- Adds another LLM-judged decision to a skill that already has the quality gate.
+- Adds an LLM-judged decision.
 
 **Context:** Considered in `/plan-ceo-review` build-time decisions; chose string match for v1 to keep the dedupe path free + fast. Revisit if v1 produces a meaningful false-negative rate in real use.
 
@@ -4439,15 +3951,6 @@ record and surface them in eval:compare.
 **Where:** test/helpers/eval-store.ts, llm-judge.ts, eval-compare.
 **Effort:** S (human ~2h, CC ~10min).
 
-### P3: SECURITY_BENCH periodic lane — classifier behavioral coverage runs nowhere
-
-**What:** Gating the live L4 classifier tests on SECURITY_BENCH=1 fixed local
-suite speed but left the prompt-injection classifier with no scheduled lane.
-Add SECURITY_BENCH=1 (with model-cache warmup, 112MB first run) to
-evals-periodic.yml so behavioral coverage exists weekly.
-**Where:** .github/workflows/evals-periodic.yml; browse/test/security-live-playwright.test.ts.
-**Effort:** S (human ~2h, CC ~10min).
-
 ### P3: Shared child-lifecycle helper for the two shard runners
 
 **What:** runFreeShard and runPaidShard duplicate ~35 lines of spawn/group-kill/
@@ -4518,15 +4021,6 @@ keep the exclusion. Consumers (catalog budget, coverage matrix) currently
 have no Windows signal.
 **Where:** test/helpers/skill-census.ts; test/skill-census.test.ts.
 **Effort:** S (human ~3h, CC ~20min + CI rounds).
-
-### P3: Tighten revived coverage-audit E2E assertions
-
-**What:** The revived skill-e2e-coverage-audit tests assert hasGap OR hasTested
-(near-vacuous) and reference skill sections their own DRIFT WARNING says moved.
-Tighten to conjunctive assertions and retarget the prompts at live sections;
-needs one paid run to validate, so it didn't ride the ship.
-**Where:** test/skill-e2e-coverage-audit.test.ts.
-**Effort:** S (human ~2h, CC ~15min + one paid run).
 
 ## Completed
 
@@ -4802,12 +4296,12 @@ the browse files with no "Ran N tests" summary. Receipts:
 These are the deferred cherry-picks (E2/E3/E4) from the v1.48 brain-aware
 planning plan at `~/.claude/plans/hm-interesting-well-why-dapper-eagle.md`.
 The foundation (Phase 0 entity model + Phase 0.5 cache + Phase 1 preflight
-+ Phase 1.5 trust policy + Phase 2 write-back scaffolding) ships in
++ Phase 1.5 trust policy) ships in
 v1.48.0.0. These follow-ups extend it.
 
 ### P2: /gstack-reflect nightly synthesis skill (E2)
 
-**What:** Scheduled skill that reads weekly `gstack/skill-run` + takes +
+**What:** Scheduled skill that reads weekly `gstack/skill-run` +
 `get_recent_salience` and synthesizes a `gstack/insight` page surfaced at
 next skill preflight.
 
@@ -4871,30 +4365,6 @@ bootstrap performance first; add dedicated skill if friction is real.
 
 **Depends on:** Inline bootstrap subcommand from v1.48.0.0
 
-### P2: Upstream gbrain takes_add + takes_resolve MCP ops
-
-**What:** Add `mcp__gbrain__takes_add` and `mcp__gbrain__takes_resolve`
-ops in `~/git/gbrain/src/core/operations.ts`. Extract the markdown-fence
-mirror logic from `commands/takes.ts:570` into a reusable
-`engine.resolveTake()` helper.
-
-**Why:** Unlocks Phase 2 calibration write-back without the fence-block
-fallback. ~150 LOC. Already on gbrain's v0.31.x roadmap.
-
-**Pros:** Clean Phase 2 path, removes the "fall back to put_page" smell.
-
-**Cons:** Lives in upstream gbrain repo, not helsinki — separate PR.
-
-**Context:** Phase 2 write-back is already wired in v1.48.0.0 behind the
-BRAIN_CALIBRATION_WRITEBACK feature flag (default off). Flag flips to
-true once upstream gbrain ships these ops. ~50 LOC follow-up in
-helsinki to swap the fallback for the preferred op.
-
-**Effort:** S (human ~1d, CC ~1h) in gbrain repo; trivial wire-up in
-helsinki.
-
-**Depends on:** None (parallel-track from v1.48.0.0)
-
 ### P3: Background-refresh hook supervision
 
 **What:** Codex outside-voice raised that "background refresh at skill END"
@@ -4909,30 +4379,6 @@ until users report stale digests where a background refresh silently
 failed.
 
 **Effort:** S (human ~2h, CC ~20min)
-
-### P2: Re-verify calibration takes when gbrain v0.42+ lands
-
-**What:** When upstream gbrain ships `takes_add` MCP op and we flip
-`BRAIN_CALIBRATION_WRITEBACK` from FALSE to TRUE, re-run the manual
-probe in `docs/gbrain-write-surfaces.md` against `/office-hours` and
-confirm `gbrain takes_list` surfaces a `kind=bet` entry with the
-expected weight (0.9 for office-hours, per
-`scripts/brain-cache-spec.ts:151-157`).
-
-**Why:** Today the calibration take path falls back to writing inside a
-`gbrain put` fence block because `takes_add` isn't available yet. Once
-v0.42+ ships, the agent will call `takes_add` directly — we should
-confirm the new path actually persists a queryable take.
-
-**Context:** v1.50.0.0 plan §"NOT in scope". The fence-block fallback
-test (`test/takes-fence-fallback.test.ts`) covers wiring for both paths;
-this TODO is about live verification of the preferred path when it
-becomes available.
-
-**Effort:** XS (human ~15min, CC ~5min)
-
-**Depends on:** Upstream gbrain v0.42+ release shipping `takes_add` MCP
-op (separate TODO above).
 
 ### P2: Extend brain-writeback E2E to the other 4 planning skills
 
@@ -5000,9 +4446,7 @@ THIS branch's carved section loads. If the fixture's section were broken but the
 global install's weren't, the test would still pass.
 
 **Context:** Codex outside-voice finding on the carve-guard ship (v1.57.0.0).
-Pre-existing in `auq-sdk-capture.ts` — affects `skill-e2e-ship-section-loading`,
-`skill-e2e-plan-ceo-review-section-loading`, and the new
-`carve-section-loading.test.ts`. Fix: match the fixture's ABSOLUTE sections path
+Pre-existing in `auq-sdk-capture.ts` — affects `skill-e2e-ship-section-loading` and `carve-section-loading.test.ts`. Fix: match the fixture's ABSOLUTE sections path
 (the `planDir` copy), not a bare `sections/<file>.md` regex; or rewrite the STOP
 path to the fixture during the run.
 
@@ -5051,7 +4495,7 @@ five green files at the tail of a release. Zero user-facing value; pure DRY.
 ### P2: egress ledger rotation with chain-genesis records
 
 **What:** Rotate `~/.gstack/security/egress.jsonl` at a size threshold (match
-`attempts.jsonl`'s 10MB/5-generation pattern in `browse/src/security.ts`), where
+`attempts.jsonl`'s 10MB/5-generation pattern in `browse/src/tunnel-denial-log.ts`), where
 each new generation's FIRST record embeds the prior file's tail hash so
 `gstack-egress verify` can walk across generations.
 
@@ -5068,30 +4512,6 @@ design sketch in its rotation TODO comment. Start from the `attempts.jsonl`
 rotation precedent.
 
 **Effort:** S (human ~4h, CC ~25min). **Depends on:** v1.63 port wave landed.
-
-### P3: launch-nonce token bootstrap (local-process impersonation)
-
-**What:** Add a launch-time nonce to the `/extension-token` bootstrap: `browse`
-mints a nonce at headed launch, seeds it into the extension (CDP
-`chrome.storage` injection or a launcher-written sidecar), and the endpoint
-requires it alongside the pinned origin.
-
-**Why:** v1.63's pinned-origin check authenticates browser contexts; any local
-PROCESS can still forge an Origin header with curl. That threat is explicitly
-outside the current model (any local process can hit the port anyway) — this
-TODO documents the deliberate boundary and the designed path across it.
-
-**Pros:** Closes the local-process impersonation path (strongest of the three
-options evaluated in the v1.63 plan review).
-**Cons:** Largest bootstrap change; CDP seeding is fiddly across the three
-launch paths (`--load-extension`, baked-in Browser.app, real-Chrome fallback);
-low present-day value.
-
-**Context:** `browse/src/server.ts` `/extension-token` handler +
-`GSTACK_EXTENSION_ID`; launch paths in `browse/src/browser-manager.ts` (~358,
-~455, ~1562); `extension/background.js` bootstrap.
-
-**Effort:** M (human ~2 days, CC ~1h). **Depends on:** none.
 
 ### Won't do (2026-10 audit): eval-watch shard-awareness
 
@@ -5470,8 +4890,7 @@ Garry for each; revisit 2026-10-29 unless a date says otherwise.
 
 ## /write-skill follow-ups (filed via /autoplan on GSTA-133, 2026-10-27)
 
-- **P2 — learnings.jsonl has no writer lock.** `gstack-learnings-log` appends with a plain `>>` and
-  `browse/src/domain-skills.ts` appends to the same file, while /learn's Prune deletes lines by rewriting it; a line
+- **P2 — learnings.jsonl has no writer lock.** `gstack-learnings-log` appends with a plain `>>` while /learn's Prune deletes lines by rewriting it; a line
   appended between the read and the write is lost (`bin/gstack-brain-sync` documents the same race). Fix: one
   mkdir-style lock (as in `bin/gstack-brain-lock.sh`; macOS has no flock) taken by every writer, a removal command in
   `gstack-learnings-log` that re-stats before its rename and copies non-matching lines byte for byte
