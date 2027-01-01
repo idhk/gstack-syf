@@ -161,6 +161,10 @@ _dc_check_patch() {
     _dc_fail_or_skip patch "no review skill in the Codex render at $_dc_hs_dest" "$fix" COMPONENT_MISSING "not needed; no Codex review render"
     return
   fi
+  # /review carries no preamble since its 2.0.0 page; the patch is then read from /gstack-ship.
+  if [ ! -f "${file%/SKILL.md}/sections/preamble.md" ] && ! grep -qF 'Model-Specific Behavioral Patch (' "$file"; then
+    for f in "$_dc_hs_dest/gstack-ship/SKILL.md" "$_dc_hs_dest/ship/SKILL.md"; do [ ! -f "${f%/SKILL.md}/sections/preamble.md" ] || { file="$f"; break; }; done
+  fi
   # A tier 2+ render keeps the patch in the shared sections/preamble.md its SKILL.md points to.
   for f in "$file" "${file%/SKILL.md}/sections/preamble.md"; do
     model=$(grep -F 'Model-Specific Behavioral Patch (' "$f" 2>/dev/null | sed 's/.*Model-Specific Behavioral Patch (\([^)]*\)).*/\1/' | clamp 'A-Za-z0-9._:/-' 60)
@@ -266,15 +270,15 @@ _dc_check_browser() {
     if gtimeout -k 5 1 true >/dev/null 2>&1; then tcmd="gtimeout -k 5 90"
     elif gtimeout 1 true >/dev/null 2>&1; then tcmd="gtimeout 90"; fi
   fi
-  script='process.exitCode = 1; const fs = require("fs"); let b; let timedOut = false; const abortTimeout = () => { timedOut = true; console.error("browser readiness probe timed out after 90s"); try { const p = b && typeof b.process === "function" && b.process(); if (p) p.kill("SIGKILL"); } catch {} process.exit(124); }; const probeMs = Number(process.env.GSTACK_BROWSER_PROBE_TIMEOUT_MS) > 0 ? Number(process.env.GSTACK_BROWSER_PROBE_TIMEOUT_MS) : 90000; const wd = setTimeout(abortTimeout, probeMs); process.on("SIGTERM", abortTimeout); (async () => { const isRoot = typeof process.getuid === "function" && process.getuid() === 0; const chromiumSandbox = process.platform !== "win32" && process.env.GSTACK_CHROMIUM_NO_SANDBOX !== "1" && !process.env.CI && !process.env.CONTAINER && !isRoot && !fs.existsSync("/.dockerenv"); const launchOpts = { timeout: 30000, chromiumSandbox, handleSIGTERM: false, ...(process.env.GSTACK_CHROMIUM_PATH ? { executablePath: process.env.GSTACK_CHROMIUM_PATH } : {}) }; const { chromium } = require(process.cwd() + "/node_modules/playwright"); b = await chromium.launch(launchOpts); let ver = ""; try { const p = await b.newPage(); await p.setContent("<title>gstack smoke test</title><h1>Ready</h1>", { timeout: 10000 }); if (await p.title() !== "gstack smoke test") throw new Error("smoke render returned the wrong title"); ver = b.version(); } catch (navErr) { try { await b.close(); } catch {} throw navErr; } await b.close(); clearTimeout(wd); if (!timedOut) console.log("RENDER_OK " + ver); })().then(() => { clearTimeout(wd); process.exit(0); }, e => { clearTimeout(wd); const raw = String(e && e.message || e); const lines = raw.split("\n").map(l => l.trim()).filter(Boolean); let diag = lines.find(l => /error while loading shared libraries|Error loading shared library|cannot open shared object|Host system is missing dependencies|No usable sandbox|Chromium sandboxing failed|Missing shared library/i.test(l)) || lines.find(l => /ENOEXEC|ENOENT|Timeout|Error:/i.test(l)) || lines.find(l => /[A-Za-z0-9]/.test(l)) || raw.slice(0, 200); const h = process.env.HOME; if (h && h !== "/") { diag = diag.split(h).join("~"); const hs = h.replace(/\\/g, "/"); if (hs !== h) diag = diag.split(hs).join("~"); } console.error(diag); process.exit(1); });'
+  script='process.exitCode = 1; const fs = require("fs"); let b; let timedOut = false; const abortTimeout = () => { timedOut = true; console.error("browser readiness probe timed out after 90s"); try { const p = b && typeof b.process === "function" && b.process(); if (p) p.kill("SIGKILL"); } catch {} process.exit(124); }; const probeMs = Number(process.env.GSTACK_BROWSER_PROBE_TIMEOUT_MS) > 0 ? Number(process.env.GSTACK_BROWSER_PROBE_TIMEOUT_MS) : 90000; const wd = setTimeout(abortTimeout, probeMs); process.on("SIGTERM", abortTimeout); (async () => { const isRoot = typeof process.getuid === "function" && process.getuid() === 0; const chromiumSandbox = process.env.GSTACK_CHROMIUM_NO_SANDBOX !== "1" && !process.env.CI && !process.env.CONTAINER && !isRoot && !fs.existsSync("/.dockerenv"); const launchOpts = { timeout: 30000, handleSIGTERM: false, ...(process.env.GSTACK_CHROMIUM_PATH ? { executablePath: process.env.GSTACK_CHROMIUM_PATH } : {}) }; const { chromium } = require(process.cwd() + "/node_modules/playwright"); let ver = ""; const tryOnce = async (chromiumSandbox) => { b = await chromium.launch({ ...launchOpts, chromiumSandbox }); try { const p = await b.newPage(); await p.setContent("<title>gstack smoke test</title><h1>Ready</h1>", { timeout: 10000 }); if (await p.title() !== "gstack smoke test") throw new Error("smoke render returned the wrong title"); ver = b.version(); } catch (navErr) { try { await b.close(); } catch {} throw navErr; } await b.close(); }; const probe = async () => { try { await tryOnce(chromiumSandbox); } catch (err) { if (process.platform !== "win32" || !chromiumSandbox) throw err; if (err && err.name === "TimeoutError") { err.message += "\nSomething on this computer, such as security software, may block the Chromium sandbox. To check, set GSTACK_CHROMIUM_NO_SANDBOX=1 and run it again. Keep that only for pages you trust."; throw err; } await tryOnce(false).catch(() => { throw err; }); } }; await probe(); clearTimeout(wd); if (!timedOut) console.log("RENDER_OK " + ver); })().then(() => { clearTimeout(wd); process.exit(0); }, e => { clearTimeout(wd); const raw = String(e && e.message || e); const lines = raw.split("\n").map(l => l.trim()).filter(Boolean); let diag = lines.find(l => /error while loading shared libraries|Error loading shared library|cannot open shared object|Host system is missing dependencies|No usable sandbox|Chromium sandboxing failed|Missing shared library/i.test(l)) || lines.find(l => /ENOEXEC|ENOENT|Timeout|Error:/i.test(l)) || lines.find(l => /[A-Za-z0-9]/.test(l)) || raw.slice(0, 200); const h = process.env.HOME; if (h && h !== "/") { diag = diag.split(h).join("~"); const hs = h.replace(/\\/g, "/"); if (hs !== h) diag = diag.split(hs).join("~"); } console.error(diag); process.exit(1); });'
   if command -v node >/dev/null 2>&1; then
     engine=node
     if [ -n "$tcmd" ]; then out=$(cd "$ROOT" && $tcmd node -e "$script" </dev/null 2>&1); rc=$?
     else out=$(cd "$ROOT" && node -e "$script" </dev/null 2>&1); rc=$?; fi
   elif command -v bun >/dev/null 2>&1; then
     engine=bun
-    if [ -n "$tcmd" ]; then out=$(cd "$ROOT" && $tcmd bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" -e "$script" </dev/null 2>&1); rc=$?
-    else out=$(cd "$ROOT" && bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" -e "$script" </dev/null 2>&1); rc=$?; fi
+    if [ -n "$tcmd" ]; then out=$(cd "$ROOT" && $tcmd bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" -e "$script" </dev/null 2>&1); rc=$?
+    else out=$(cd "$ROOT" && bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" -e "$script" </dev/null 2>&1); rc=$?; fi
   else
     _dc_row FAIL browser "neither node nor bun is on PATH to launch Chromium" "install Node.js (https://nodejs.org) or Bun, then $fix" BROWSER_UNAVAILABLE
     return
@@ -381,7 +385,7 @@ _dc_check_pins() {
     return
   fi
   node=$(node --version </dev/null 2>/dev/null | clamp 'v0-9.' 20); node="${node#v}"
-  out=$(bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" "$BIN/gstack-runtime-pins.ts" --project "$project" ${_dc_bun:+--bun "$_dc_bun"} ${node:+--node "$node"} </dev/null 2>&1); rc=$?
+  out=$(bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" "$BIN/gstack-runtime-pins.ts" --project "$project" ${_dc_bun:+--bun "$_dc_bun"} ${node:+--node "$node"} </dev/null 2>&1); rc=$?
   verdict=$(printf '%s\n' "$out" | sed -n 's/^PINS_VERDICT: //p' | tail -1 | clamp 'a-z' 8)
   summary=$(printf '%s\n' "$out" | sed -n 's/^PIN_SUMMARY: //p' | tr '\n' '|' | sed 's/|$//; s/|/; /g')
   case "$verdict" in
@@ -409,7 +413,7 @@ _dc_check_pins() {
             fi
           fi
           if [ -n "$_dc_ln_dir" ] && [ "$_dc_ln_ver" != "$_dc_bun" ] \
-             && bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" "$BIN/gstack-runtime-pins.ts" --project "$project" --bun "$_dc_ln_ver" ${node:+--node "$node"} </dev/null 2>/dev/null | grep -q '^PINS_VERDICT: pass'; then
+             && bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" "$BIN/gstack-runtime-pins.ts" --project "$project" --bun "$_dc_ln_ver" ${node:+--node "$node"} </dev/null 2>/dev/null | grep -q '^PINS_VERDICT: pass'; then
             note="; bun $_dc_ln_ver found at $_dc_ln_dir (not on PATH) satisfies them" fix="$_dc_ln_fix"
           fi
           # Only the Node pin unmet: a WARN, never a FAIL. gstack itself runs

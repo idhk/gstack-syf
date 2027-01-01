@@ -363,9 +363,11 @@ gstack_disabled_normalize() {
 # disabled one. investigate's source is gone (GST-1717), and its old entries
 # are still removed. verify is now build-check (#4593): its old gstack-owned
 # entry would hide Claude Code's built-in /verify. cso's source is gone
-# (GST-3920), and its old entries are still removed. Same list as
+# (GST-3920), and its old entries are still removed. qa's and qa-only's source
+# is gone (GSTA-1738), and design-review's (GSTA-1745), and their old entries
+# are still removed. Same list as
 # RETIRED_SKILLS in scripts/discover-skills.ts (test/retired-skills.test.ts).
-GSTACK_RETIRED_SKILLS="investigate verify cso"
+GSTACK_RETIRED_SKILLS="investigate verify cso qa qa-only design-review"
 
 # GSTACK_RENAMED_SKILLS — old:new skill names. A user's disabled_skills entry
 # under an old name still turns off the skill's new name (#4593). Same map as
@@ -390,21 +392,3 @@ gstack_disabled_config() {
   done
   printf '%s' "$out"
 }
-
-# GSTACK_CREW_SKILLS — the gstack-on-Capy skills (crew/README.md). Only a Capy
-# machine registers them; anywhere else they get no entry on any host and an
-# existing gstack-owned entry is removed, like a retired skill. Same list as
-# CREW_SKILLS in scripts/discover-skills.ts (test/crew-skills-on-capy.test.ts).
-GSTACK_CREW_SKILLS="captain"
-
-# gstack_on_capy — true wherever Capy has run: CAPY_MACHINE_CONFIG set (cloud
-# machines), or any ~/.capy entry. A paired device (a Mac running Capy) has no
-# CAPY_MACHINE_CONFIG but has ~/.capy/system and ~/.capy/device. Any ~/.capy
-# counts, so an unclear case installs the crew skills rather than dropping
-# /captain for a Capy user.
-gstack_on_capy() { [ -n "${CAPY_MACHINE_CONFIG:-}" ] || [ -e "${HOME:-/nonexistent}/.capy" ]; }
-
-# GSTACK_UNREGISTERED_SKILLS — what setup and gstack-relink keep off every host
-# on this machine: the retired skills, plus the crew skills off Capy.
-GSTACK_UNREGISTERED_SKILLS="$GSTACK_RETIRED_SKILLS"
-gstack_on_capy || GSTACK_UNREGISTERED_SKILLS="$GSTACK_RETIRED_SKILLS $GSTACK_CREW_SKILLS"

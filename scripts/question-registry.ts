@@ -215,7 +215,8 @@ export const QUESTIONS = {
   },
 
   // -----------------------------------------------------------------------
-  // /office-hours — YC diagnostic + builder brainstorm
+  // /office-hours — no longer asked under these ids. They stay because
+  // people's saved answers to them still count in their developer profile.
   // -----------------------------------------------------------------------
   'office-hours-mode-goal': {
     id: 'office-hours-mode-goal',
@@ -269,7 +270,8 @@ export const QUESTIONS = {
   },
 
   // -----------------------------------------------------------------------
-  // /plan-ceo-review — scope & strategy
+  // /plan-ceo-review — no longer asked under these ids. They stay because
+  // people's saved answers to them still count in their developer profile.
   // -----------------------------------------------------------------------
   'plan-ceo-review-mode': {
     id: 'plan-ceo-review-mode',
@@ -315,7 +317,8 @@ export const QUESTIONS = {
   },
 
   // -----------------------------------------------------------------------
-  // /plan-eng-review — architecture & tests (required gate)
+  // /plan-eng-review — no longer asked under these ids. They stay because
+  // people's saved answers to them still count in their developer profile.
   // -----------------------------------------------------------------------
   'plan-eng-review-arch-finding': {
     id: 'plan-eng-review-arch-finding',
@@ -335,14 +338,6 @@ export const QUESTIONS = {
     signal_key: 'scope-appetite',
     description: "Plan touches 8+ files — reduce scope or hold?",
   },
-  'plan-eng-review-structure': {
-    id: 'plan-eng-review-structure',
-    skill: 'plan-eng-review',
-    category: 'routing',
-    door_type: 'two-way',
-    options: ['original-arrangement', 'smaller-arrangement'],
-    description: "Complexity gate — Original arrangement or Smaller arrangement (file/class layout only)?",
-  },
   'plan-eng-review-test-gap': {
     id: 'plan-eng-review-test-gap',
     skill: 'plan-eng-review',
@@ -351,22 +346,6 @@ export const QUESTIONS = {
     options: ['add-test', 'defer', 'skip'],
     signal_key: 'test-discipline',
     description: "Test gap identified — add now, defer, or skip?",
-  },
-  'plan-eng-review-outside-voice': {
-    id: 'plan-eng-review-outside-voice',
-    skill: 'plan-eng-review',
-    category: 'approval',
-    door_type: 'two-way',
-    options: ['accept', 'skip'],
-    description: "Get an outside-voice second opinion on the plan?",
-  },
-  'plan-eng-review-todo-add': {
-    id: 'plan-eng-review-todo-add',
-    skill: 'plan-eng-review',
-    category: 'cherry-pick',
-    door_type: 'two-way',
-    options: ['accept', 'skip', 'build-now'],
-    description: "Proposed TODO item — add to TODOs, skip, or build in this PR?",
   },
 
   // -----------------------------------------------------------------------
@@ -392,15 +371,9 @@ export const QUESTIONS = {
   },
 
   // -----------------------------------------------------------------------
-  // /plan-devex-review — developer experience plan audit
+  // /plan-devex-review — no longer asked under these ids. They stay because
+  // people's saved answers to them still count in their developer profile.
   // -----------------------------------------------------------------------
-  'plan-devex-review-persona': {
-    id: 'plan-devex-review-persona',
-    skill: 'plan-devex-review',
-    category: 'clarification',
-    door_type: 'two-way',
-    description: "Who is your target developer? (Determines persona for review.)",
-  },
   'plan-devex-review-mode': {
     id: 'plan-devex-review-mode',
     skill: 'plan-devex-review',
@@ -418,27 +391,6 @@ export const QUESTIONS = {
     options: ['fix-now', 'defer', 'skip'],
     signal_key: 'devex-care',
     description: "Friction point in the developer journey — fix now, defer, or skip?",
-  },
-
-  // -----------------------------------------------------------------------
-  // /qa — QA testing
-  // -----------------------------------------------------------------------
-  'qa-bug-fix-scope': {
-    id: 'qa-bug-fix-scope',
-    skill: 'qa',
-    category: 'approval',
-    door_type: 'two-way',
-    options: ['fix-now', 'defer', 'skip'],
-    signal_key: 'code-quality-care',
-    description: "Bug found during QA — fix now, defer, or skip?",
-  },
-  'qa-tier': {
-    id: 'qa-tier',
-    skill: 'qa',
-    category: 'routing',
-    door_type: 'two-way',
-    options: ['quick', 'standard', 'deep'],
-    description: "QA tier: quick (critical/high only), standard (+medium), or deep (+low)?",
   },
 
   // -----------------------------------------------------------------------
@@ -500,7 +452,7 @@ export const QUESTIONS = {
     category: 'approval',
     door_type: 'two-way',
     options: ['core', 'all', 'off'],
-    description: "Let gstack proactively suggest skills based on conversation context? core (the four core skills, default) / all / off",
+    description: "Let gstack proactively suggest skills based on conversation context? core (the three core skills, default) / all / off",
   },
   'preamble-vendored-migration': {
     id: 'preamble-vendored-migration',
@@ -555,7 +507,7 @@ export const QUESTIONS = {
   },
 
   // -----------------------------------------------------------------------
-  // /autoplan — sequential auto-review
+  // /autoplan — the approval step
   // -----------------------------------------------------------------------
   'autoplan-taste-decision': {
     id: 'autoplan-taste-decision',
@@ -571,7 +523,7 @@ export const QUESTIONS = {
     category: 'approval',
     door_type: 'one-way',
     options: ['accept', 'reject', 'revise'],
-    description: "Both models agree your direction should change — accept, reject, or revise the plan?",
+    description: "A reviewer you asked for says your direction should change — accept, reject, or revise the plan?",
   },
 } as const satisfies Record<string, QuestionDef>;
 

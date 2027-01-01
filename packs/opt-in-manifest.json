@@ -9,8 +9,9 @@
     "plan-ceo-review",
     "plan-eng-review",
     "review",
-    "qa",
     "ship",
+    "captain",
+    "benchmark",
     "careful",
     "freeze",
     "unfreeze"
@@ -18,12 +19,11 @@
   "packs": {
     "design": {
       "description": "Design systems, visual mockups, HTML/motion craft, and design reviews.",
-      "count": 7,
+      "count": 6,
       "skills": [
         "design-consultation",
         "design-html",
         "design-motion",
-        "design-review",
         "design-shotgun",
         "design-taste",
         "plan-design-review"
@@ -31,9 +31,10 @@
     },
     "ios": {
       "description": "iOS QA, fixes, Apple HIG design audits, and DebugBridge maintenance.",
-      "count": 5,
+      "count": 6,
       "skills": [
         "ios-clean",
+        "ios-design-guidelines",
         "ios-design-review",
         "ios-fix",
         "ios-qa",
@@ -68,12 +69,10 @@
       ]
     },
     "ops": {
-      "description": "Operational telemetry, retros, benchmarks, context save/restore, crew coordination, and cloud runners.",
-      "count": 13,
+      "description": "Operational telemetry, retros, model benchmarks, context save/restore, and cloud runners.",
+      "count": 11,
       "skills": [
-        "benchmark",
         "benchmark-models",
-        "captain",
         "ci-audit",
         "complexity-killer",
         "context-restore",
@@ -88,7 +87,7 @@
     },
     "dev-tools": {
       "description": "Second-opinion models, devex/spec reviews, diagrams, PDFs, skill authoring, and test audits.",
-      "count": 16,
+      "count": 15,
       "skills": [
         "claude-code",
         "codex",
@@ -102,7 +101,6 @@
         "plan-devex-review",
         "plan-tune",
         "port",
-        "qa-only",
         "spec",
         "test-audit",
         "write-skill"
@@ -118,14 +116,6 @@
     }
   },
   "skills": [
-    {
-      "name": "benchmark",
-      "dir": "benchmark",
-      "pack": "ops",
-      "description": "Web performance regression detection. Use for: web performance benchmark, check page speed. (gstack)",
-      "path": "benchmark/SKILL.md",
-      "template_path": "benchmark/SKILL.md.tmpl"
-    },
     {
       "name": "benchmark-models",
       "dir": "benchmark-models",
@@ -146,7 +136,7 @@
       "name": "build-check",
       "dir": "build-check",
       "pack": "release",
-      "description": "Use when coding: run the checks and tests /gstack-ship picks until green. Use for: run the checks, make the tests pass, make it green. (gstack)",
+      "description": "Use when coding: run every check CI runs on a pull request, here, until green. Use for: run the checks, make the tests pass, make it green. (gstack)",
       "path": "build-check/SKILL.md",
       "template_path": "build-check/SKILL.md.tmpl"
     },
@@ -157,14 +147,6 @@
       "description": "Post-deploy canary monitoring. Use for: monitor after deploy, canary check. (gstack)",
       "path": "canary/SKILL.md",
       "template_path": "canary/SKILL.md.tmpl"
-    },
-    {
-      "name": "captain",
-      "dir": "captain",
-      "pack": "ops",
-      "description": "Control a crew of coding agents (/crew): lanes send READY; controller merges trains, keeps the digest, and fixes flakes. Use for: captain, crew. (gstack)",
-      "path": "captain/SKILL.md",
-      "template_path": "captain/SKILL.md.tmpl"
     },
     {
       "name": "ci-audit",
@@ -226,7 +208,7 @@
       "name": "design-html",
       "dir": "design-html",
       "pack": "design",
-      "description": "Design finalization: generates production-quality Pretext-native HTML/CSS. Use for: build the design, code the mockup, make design real. (gstack)",
+      "description": "Build a finished HTML page from a mockup, a plan or a description. Use for: build the design, code the mockup, make design real. (gstack)",
       "path": "design-html/SKILL.md",
       "template_path": "design-html/SKILL.md.tmpl"
     },
@@ -237,14 +219,6 @@
       "description": "Design motion: animate UI in code, or loop an approved design as MP4/GIF. Use for: animate this component, animate this design. (gstack)",
       "path": "design-motion/SKILL.md",
       "template_path": "design-motion/SKILL.md.tmpl"
-    },
-    {
-      "name": "design-review",
-      "dir": "design-review",
-      "pack": "design",
-      "description": "Designer's eye QA: fixes live visual/spacing issues; --build checks UI while you build it (for plans, use /plan-design-review; not 1-line tweaks). (gstack)",
-      "path": "design-review/SKILL.md",
-      "template_path": "design-review/SKILL.md.tmpl"
     },
     {
       "name": "design-shotgun",
@@ -274,7 +248,7 @@
       "name": "devex-review",
       "dir": "devex-review",
       "pack": "dev-tools",
-      "description": "Live developer experience audit. Use for: live dx audit, test developer experience. (gstack)",
+      "description": "Follows a tool's docs as a newcomer in an empty folder and reports what breaks. Use for: live dx audit, test developer experience. (gstack)",
       "path": "devex-review/SKILL.md",
       "template_path": "devex-review/SKILL.md.tmpl"
     },
@@ -306,7 +280,7 @@
       "name": "document-release",
       "dir": "document-release",
       "pack": "release",
-      "description": "Release documentation audit. Use for: update docs after ship, document what changed. (gstack)",
+      "description": "Makes a project's docs true again after a change or a whole release: goes commit by commit, finds each sentence the code made false, and corrects it. (gstack)",
       "path": "document-release/SKILL.md",
       "template_path": "document-release/SKILL.md.tmpl"
     },
@@ -314,7 +288,7 @@
       "name": "eval-plan",
       "dir": "eval-plan",
       "pack": "ops",
-      "description": "Preregister a paid eval (bars, arms, decoys, stop rules), dry-run it at zero cost, then run a three-item priced pilot whose spend table gates approval. (gstack)",
+      "description": "Run a private experiment within its approved budget, or check an eval before publishing numbers. Use for: plan an eval, preregister an eval. (gstack)",
       "path": "eval-plan/SKILL.md",
       "template_path": "eval-plan/SKILL.md.tmpl"
     },
@@ -338,7 +312,7 @@
       "name": "health",
       "dir": "health",
       "pack": "ops",
-      "description": "Code quality dashboard: wraps typecheck, lint, tests, and dead-code checks into a weighted 0-10 score over time. Use for: code health check. (gstack)",
+      "description": "Code quality dashboard: runs the project's type, lint, test and dead-code checks, finds what they leave out, and gives a 0-10 score over time. (gstack)",
       "path": "health/SKILL.md",
       "template_path": "health/SKILL.md.tmpl"
     },
@@ -349,6 +323,14 @@
       "description": "Remove the DebugBridge SPM package and all #if DEBUG wiring from an iOS app. Use for: clean the ios debug bridge, remove debugbridge. (gstack)",
       "path": "ios-clean/SKILL.md",
       "template_path": "ios-clean/SKILL.md.tmpl"
+    },
+    {
+      "name": "ios-design-guidelines",
+      "dir": "ios-design-guidelines",
+      "pack": "ios",
+      "description": "Design or build iPhone and iPad screens to Apple's guidelines and patterns from shipping apps. (gstack)",
+      "path": "ios-design-guidelines/SKILL.md",
+      "template_path": "ios-design-guidelines/SKILL.md.tmpl"
     },
     {
       "name": "ios-design-review",
@@ -386,7 +368,7 @@
       "name": "land-and-deploy",
       "dir": "land-and-deploy",
       "pack": "release",
-      "description": "Land and deploy workflow. Use for: merge and deploy, land the pr, ship to production. (gstack)",
+      "description": "Merge a pull request once its checks pass, release it, and use what changed on the live site, now and ten minutes later. Use for: merge and deploy. (gstack)",
       "path": "land-and-deploy/SKILL.md",
       "template_path": "land-and-deploy/SKILL.md.tmpl"
     },
@@ -394,7 +376,7 @@
       "name": "landing-report",
       "dir": "landing-report",
       "pack": "release",
-      "description": "Read-only queue dashboard for workspace-aware ship. Use for: landing report, version queue, ship queue. (gstack)",
+      "description": "Shows who has claimed which version number: open pull requests, your other checkouts and tags, what collides, and which is free. Use for: landing... (gstack)",
       "path": "landing-report/SKILL.md",
       "template_path": "landing-report/SKILL.md.tmpl"
     },
@@ -426,7 +408,7 @@
       "name": "modernize",
       "dir": "modernize",
       "pack": "release",
-      "description": "Bring an aging PR onto its current base and decide: MODERNIZE, REWORK or CLOSE. Use for: modernize this pr, rebase this old pr. (gstack)",
+      "description": "Is an old pull request still worth landing? Use for: modernize this pr, rebase this old pr. (gstack)",
       "path": "modernize/SKILL.md",
       "template_path": "modernize/SKILL.md.tmpl"
     },
@@ -450,7 +432,7 @@
       "name": "plan-design-review",
       "dir": "plan-design-review",
       "pack": "design",
-      "description": "Designer's eye plan review (interactive; for live-UI visual fixes, use /design-review). Use for: design plan review, review ux plan. (gstack)",
+      "description": "Designer's eye plan review (interactive). Use for: design plan review, review ux plan. (gstack)",
       "path": "plan-design-review/SKILL.md",
       "template_path": "plan-design-review/SKILL.md.tmpl"
     },
@@ -458,7 +440,7 @@
       "name": "plan-devex-review",
       "dir": "plan-devex-review",
       "pack": "dev-tools",
-      "description": "Interactive developer experience plan review. Use for: developer experience review, dx plan review. (gstack)",
+      "description": "Fixes a plan so that developers can use the result: API, CLI, SDK, docs. Use for: developer experience review, dx plan review. (gstack)",
       "path": "plan-devex-review/SKILL.md",
       "template_path": "plan-devex-review/SKILL.md.tmpl"
     },
@@ -479,18 +461,10 @@
       "template_path": "port/SKILL.md.tmpl"
     },
     {
-      "name": "qa-only",
-      "dir": "qa-only",
-      "pack": "dev-tools",
-      "description": "Report browser/API/CLI/job/worker/webhook bugs without editing code (to fix bugs, use /qa). Use for: qa report only, just report bugs. (gstack)",
-      "path": "qa-only/SKILL.md",
-      "template_path": "qa-only/SKILL.md.tmpl"
-    },
-    {
       "name": "retro",
       "dir": "retro",
       "pack": "ops",
-      "description": "Weekly engineering retrospective. Use for: weekly retro, what did we ship. (gstack)",
+      "description": "Retrospective from the repository: what users got and still have, who did what, how it compares with the period before, and what to change. (gstack)",
       "path": "retro/SKILL.md",
       "template_path": "retro/SKILL.md.tmpl"
     },
@@ -498,7 +472,7 @@
       "name": "runaway-stopper",
       "dir": "runaway-stopper",
       "pack": "ops",
-      "description": "Observe Capy thread/subagent spend and stalls; stop or rotate stuck jobs safely. Use for: find runaway threads, stop runaway jobs. (gstack)",
+      "description": "See where a Capy crew's money goes without landing work, in dollars, and fix the cause. Use for: are we burning money, find runaway threads. (gstack)",
       "path": "runaway-stopper/SKILL.md",
       "template_path": "runaway-stopper/SKILL.md.tmpl"
     },
@@ -546,7 +520,7 @@
       "name": "spec",
       "dir": "spec",
       "pack": "dev-tools",
-      "description": "Turn vague intent into a precise, executable spec in five phases. Use for: spec this out, file an issue, write up a ticket. (gstack)",
+      "description": "Write an issue that's true, clear and right to build exactly as written. Use for: spec this out, file an issue, write up a ticket. (gstack)",
       "path": "spec/SKILL.md",
       "template_path": "spec/SKILL.md.tmpl"
     },
@@ -562,7 +536,7 @@
       "name": "test-audit",
       "dir": "test-audit",
       "pack": "dev-tools",
-      "description": "Find low-value or duplicate tests and the test-only code they keep alive. Report-only unless you approve a batch. Use for: audit the test suite. (gstack)",
+      "description": "Find tests that prove nothing or only repeat another one, and code that only tests still use. Use for: audit the test suite, find low-value tests. (gstack)",
       "path": "test-audit/SKILL.md",
       "template_path": "test-audit/SKILL.md.tmpl"
     },

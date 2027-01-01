@@ -3,27 +3,34 @@
  * to run at every Captain wake. One gh call (one GraphQL query) reads the oldest 100 open PRs with each one's newest
  * commit. A PR is finished when one of the authors opened it (garrytan, capy-ai and garrytan-agents unless --authors
  * says otherwise), it targets the base, it is not a draft, GitHub does not report it conflicting, and the check
- * rollup on its newest commit is SUCCESS. Its wait runs from that commit's date. More than DRAIN_COUNT finished,
- * or one that has waited DRAIN_HOURS or more, prints a DRAIN line: the Captain starts a drain that same turn
- * (docs/captain.md#drain-the-queue).
+ * rollup on its newest commit is SUCCESS with at least one check that passed (GitHub also says SUCCESS when all were
+ * skipped). Its wait runs from that commit's date. More than DRAIN_COUNT finished prints a DRAIN line: land them before anything new starts (/captain rule 2). One that has waited DRAIN_HOURS or
+ * more prints it too, so its writer lands it (crew/docs/captain.md#drain-the-queue).
  */
 import type { QueueContext, StepOutput } from './ship-queue';
 
-export const DRAIN_COUNT = 6;
+export const DRAIN_COUNT = 10;
 export const DRAIN_HOURS = 24;
 export const DEFAULT_AUTHORS = ['garrytan', 'capy-ai', 'garrytan-agents'];
 const SHOWN = 10;
 
-export const COUNT_QUERY = 'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:100,orderBy:{field:CREATED_AT,direction:ASC}){totalCount nodes{number title isDraft mergeable baseRefName author{login} commits(last:1){nodes{commit{committedDate statusCheckRollup{state}}}}}}}}';
+export const COUNT_QUERY = 'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:100,orderBy:{field:CREATED_AT,direction:ASC}){totalCount nodes{number title isDraft mergeable baseRefName author{login} commits(last:1){nodes{commit{committedDate statusCheckRollup{state contexts(first:1){checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}';
 
+interface StateCount { state: string; count: number }
 interface PrNode {
   number: number; title: string; isDraft: boolean; mergeable: string; baseRefName: string; author: { login: string } | null;
-  commits: { nodes: Array<{ commit: { committedDate: string; statusCheckRollup: { state: string } | null } }> };
+  commits: { nodes: Array<{ commit: { committedDate: string; statusCheckRollup: { state: string; contexts?: { checkRunCountsByState?: StateCount[] | null; statusContextCountsByState?: StateCount[] | null } | null } | null } }> };
 }
 export interface FinishedPr { pr: number; title: string; hours: number }
 
 /** A bot's login reads as `capy-ai`, `capy-ai[bot]` or `app/capy-ai` depending on the API; compare the bare name. */
 const bare = (login: string) => login.toLowerCase().replace(/^app\//, '').replace(/\[bot\]$/, '');
+
+/** Whether a check passed at all; an answer without the counts leaves the rollup's SUCCESS to stand. */
+function somePassed(contexts: NonNullable<PrNode['commits']['nodes'][0]['commit']['statusCheckRollup']>['contexts']): boolean {
+  const counts = [...contexts?.checkRunCountsByState ?? [], ...contexts?.statusContextCountsByState ?? []];
+  return !counts.length || counts.some(c => c.state === 'SUCCESS' && c.count > 0);
+}
 
 /** The finished PRs among nodes, oldest wait first. */
 export function finishedPrs(nodes: PrNode[], o: { base: string; authors: string[]; now: Date }): FinishedPr[] {
@@ -32,7 +39,7 @@ export function finishedPrs(nodes: PrNode[], o: { base: string; authors: string[
   for (const n of nodes) {
     const head = n.commits?.nodes?.[0]?.commit;
     if (!head || n.isDraft || n.mergeable === 'CONFLICTING' || n.baseRefName !== o.base || !authors.has(bare(n.author?.login ?? ''))) continue;
-    if (head.statusCheckRollup?.state !== 'SUCCESS') continue;
+    if (head.statusCheckRollup?.state !== 'SUCCESS' || !somePassed(head.statusCheckRollup.contexts)) continue;
     const since = Date.parse(head.committedDate);
     if (Number.isNaN(since)) continue;
     out.push({ pr: n.number, title: n.title, hours: Math.max(0, Math.floor((o.now.getTime() - since) / 3_600_000)) });
@@ -59,6 +66,6 @@ export function queueCount(ctx: QueueContext, o: { authors?: string[]; now?: Dat
     ...(finished.length > DRAIN_COUNT ? [`${finished.length} finished PRs are waiting (more than ${DRAIN_COUNT})`] : []),
     ...(old.length ? [`${old.length} ${old.length === 1 ? 'has' : 'have'} waited ${DRAIN_HOURS}h or more (oldest #${oldest!.pr}, ${oldest!.hours}h)`] : []),
   ];
-  if (why.length) lines.push(`DRAIN: ${why.join(' and ')}; start a drain this turn: land them, bundle them, or send each idle owner its next step (docs/captain.md#drain-the-queue)`);
+  if (why.length) lines.push(`DRAIN: ${why.join(' and ')}; ${finished.length > DRAIN_COUNT ? 'start nothing new until they land' : 'whoever wrote it lands it now'} (crew/docs/captain.md#drain-the-queue)`);
   return { ok: true, lines, run: 'none' };
 }

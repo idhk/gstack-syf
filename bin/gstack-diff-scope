@@ -40,7 +40,7 @@ set -euo pipefail
 # An origin/HEAD skipped that way with nothing past it resolving leaves BASE
 # empty, and that fails closed; so does a default-base.ts that cannot run.
 GSTACK_BUN_CONFIG=/dev/null; case "${OSTYPE:-}" in msys*|cygwin*) if command -v cygpath >/dev/null 2>&1; then GSTACK_BUN_CONFIG=NUL; fi ;; esac
-_default_base_ts() { bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)/lib/default-base.ts" "$@"; }
+_default_base_ts() { bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)/lib/default-base.ts" "$@"; }
 NO_DEFAULT=""
 BASE="${1:-}"
 if [ -z "$BASE" ]; then
@@ -109,9 +109,8 @@ MIGRATIONS=false
 API=false
 AUTH=false
 
-# Test-file paths, the same rule the test-bootstrap resolver counts as
-# TESTFILES (scripts/resolvers/testing.ts; test/diff-scope.test.ts keeps the two
-# identical). Nested test dirs and Python's test_*.py / tests.py were missed by
+# Test-file paths, the same rule as TEST_PATH_ERE in lib/frontend-scope.ts
+# (test/frontend-scope.test.ts keeps the two identical). Nested test dirs and Python's test_*.py / tests.py were missed by
 # the root-anchored globs alone (#3335).
 TEST_PATH_RE='(^|/)(tests?|spec|__tests__)/|(^|/)tests?\.py$|(^|/)test_[^/]+\.py$|_test\.(go|py|rb|ts|js|exs|dart)$|\.(test|spec)\.[jt]sx?$|_spec\.rb$|Test\.(java|kt)$'
 # Template UI tag regex pinned beside lib/frontend-scope.ts (GST-1718).
@@ -199,5 +198,5 @@ _rc=0
     # Untracked files: a brand-new component/migration/test is visible before Step 15 commits it.
     git ls-files -z --others --exclude-standard 2>/dev/null || true
   fi
-} | bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" "${_GSTACK_ROOT}/lib/diff-scope.ts" "${_DIFF_SCOPE_ARGS[@]}" || _rc=$?
+} | bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" "${_GSTACK_ROOT}/lib/diff-scope.ts" "${_DIFF_SCOPE_ARGS[@]}" || _rc=$?
 exit "$_rc"

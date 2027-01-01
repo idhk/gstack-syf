@@ -100,12 +100,14 @@ export function gbrainConfigDir(env: NodeJS.ProcessEnv = process.env): string | 
 }
 
 /**
- * Build an env dict with DATABASE_URL seeded from gbrain's config.json
- * (resolved via `gbrainConfigDir`). Returns the base env
- * unchanged when:
+ * Build an env dict with DATABASE_URL seeded from an explicit non-empty
+ * `GBRAIN_DATABASE_URL` or gbrain's config.json (resolved via
+ * `gbrainConfigDir`). Explicit `GBRAIN_DATABASE_URL` wins over Postgres
+ * `config.json` and ambient `DATABASE_URL`, while PGLite configs still
+ * blank both below (#1917). Returns the base env unchanged when:
  *   - `GSTACK_RESPECT_ENV_DATABASE_URL=1` (intentional opt-out),
- *   - the config file is missing or unparseable,
- *   - the config has no `database_url` and is not a PGLite config,
+ *   - no explicit `GBRAIN_DATABASE_URL` is set and the config file is missing,
+ *     unparseable, or has neither `database_url` nor PGLite fields,
  *   - the caller already set DATABASE_URL to the same value.
  *
  * A PGLite config has no URL to seed, so an inherited DATABASE_URL /
@@ -129,24 +131,29 @@ export function buildGbrainEnv(opts: BuildGbrainEnvOptions = {}): NodeJS.Process
   const out: NodeJS.ProcessEnv = { ...baseEnv };
   if (baseEnv.GSTACK_RESPECT_ENV_DATABASE_URL === "1") return out;
 
+  const explicitGbrainUrl = baseEnv.GBRAIN_DATABASE_URL?.trim() ? baseEnv.GBRAIN_DATABASE_URL : undefined;
   const configDir = gbrainConfigDir(baseEnv);
-  if (!configDir) return out;
-  const configPath = join(configDir, "config.json");
-  if (!existsSync(configPath)) return out;
+  const configPath = configDir ? join(configDir, "config.json") : null;
 
   let cfg: GbrainConfig = {};
-  try {
-    cfg = JSON.parse(readFileSync(configPath, "utf-8")) as GbrainConfig;
-  } catch {
-    return out;
-  }
-  if (!cfg.database_url) {
-    if (cfg.engine === "pglite" || cfg.database_path) {
-      out.DATABASE_URL = "";
-      out.GBRAIN_DATABASE_URL = "";
+  if (configPath && existsSync(configPath)) {
+    try {
+      cfg = JSON.parse(readFileSync(configPath, "utf-8")) as GbrainConfig;
+    } catch {
+      if (explicitGbrainUrl) out.DATABASE_URL = explicitGbrainUrl;
+      return out;
     }
+  }
+  if (!cfg.database_url && (cfg.engine === "pglite" || cfg.database_path)) {
+    out.DATABASE_URL = "";
+    out.GBRAIN_DATABASE_URL = "";
     return out;
   }
+  if (explicitGbrainUrl) {
+    out.DATABASE_URL = explicitGbrainUrl;
+    return out;
+  }
+  if (!cfg.database_url) return out;
 
   const hadCaller = baseEnv.DATABASE_URL !== undefined;
   const alreadyMatch = baseEnv.DATABASE_URL === cfg.database_url;
@@ -256,13 +263,16 @@ export function gbrainChildCwd(cwd?: string, env: NodeJS.ProcessEnv = process.en
   return dir && existsSync(dir) ? dir : tmpdir();
 }
 
+/** The page names gstack saves under: nothing a shell, cmd.exe or gbrain's own options would read as more than a name. */
+export const PAGE_SLUG = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_./-]{0,299}$/u;
+
 export interface SpawnGbrainOptions {
-  /** Timeout in milliseconds. Defaults to 30s. */
+  /** Timeout in milliseconds. Defaults to 30s; 0 means none. */
   timeout?: number;
   /** Working directory for the child process. */
   cwd?: string;
   /** Stdio configuration. Defaults to capturing both stdout and stderr. */
-  stdio?: "inherit" | "pipe" | "ignore" | Array<"inherit" | "pipe" | "ignore">;
+  stdio?: "inherit" | "pipe" | "ignore" | Array<"inherit" | "pipe" | "ignore" | number>;
   /**
    * Base env to extend before seeding DATABASE_URL. Defaults to
    * `process.env`. Tests inject a synthetic env so the spawn picks up a

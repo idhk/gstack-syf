@@ -13,7 +13,16 @@
 #                                     is keyed by <sha>
 #   CHECK_FAILED <reason>           — the check crashed, or (--force only) the
 #                                     remote version could not be read
-#   (nothing)                       — up to date, snoozed, disabled, or check skipped
+#   NOT_RELEASED <sentence>         — --force only: stable's newest commit is no release
+#   UP_TO_DATE <ver>                — --force only: this is the newest version
+#   (nothing)                       — up to date, snoozed, disabled, or check skipped.
+#                                     Never from --force: silence there is a broken
+#                                     check, not a current install (#6026)
+#
+# --force is /gstack-upgrade, typed by a person. It also checks when
+# update_check is false, which only stops the reminders at skill starts. It then
+# asks GitHub and nothing else: no version ping, no upgrade_prompted event, and
+# no cache that a later session would repeat as a reminder.
 #
 # A remote version that cannot be read is cached as CHECK_FAILED (short TTL),
 # never as UP_TO_DATE (#2786). Skill preambles replay it silently; only
@@ -52,7 +61,10 @@ elif [ -n "${GSTACK_LAB_ACTIVE:-}" ]; then
     fi
   fi
 fi
-[ "$_lab_early_active" -eq 1 ] && exit 0
+if [ "$_lab_early_active" -eq 1 ]; then
+  if [ "${1:-}" = "--force" ]; then echo "CHECK_FAILED lab mode is on (GSTACK_LAB_ACTIVE), so gstack did not look for updates — update status UNKNOWN, not up-to-date"; fi
+  exit 0
+fi
 
 # A crash must not read as "up to date" (#1974). With set -e, any unguarded
 # failure used to exit silently — and silence IS the up-to-date signal, so a
@@ -89,13 +101,18 @@ if [ "${1:-}" = "--force" ]; then
   rm -f "$SNOOZE_FILE"
 fi
 
-# ─── Step 0: Check if updates are disabled ────────────────────
+# ─── Step 0: Check if update reminders are off ────────────────
 if [ "${_gstack_cfg_batch_loaded:-0}" = "1" ]; then
   _UC="${_gstack_cfg_b_update_check:-true}"
 else
   _UC=$("$_UC_BIN_REL/gstack-config" get update_check 2>/dev/null || true)
 fi
-if [ "$_UC" = "false" ]; then
+REMINDERS=1
+_CONSENT="update_check!=false"
+if [ "$_UC" = "false" ] && [ "$FORCE" = "1" ]; then
+  REMINDERS=0
+  _CONSENT="user ran /gstack-upgrade"
+elif [ "$_UC" = "false" ]; then
   exit 0
 fi
 
@@ -128,7 +145,7 @@ _receipted_version_fetch() {
   host="${url#*://}"; host="${host%%/*}"
   case "$scheme" in
     http|https|git|ssh|ftp|ftps)
-      GSTACK_HOME="$STATE_DIR" _receipted_curl open update-check "$host" version-fetch "update_check!=false" --no-payload \
+      GSTACK_HOME="$STATE_DIR" _receipted_curl open update-check "$host" version-fetch "$_CONSENT" --no-payload \
         curl -sf --max-time 5 "$url" || true
       ;;
     *)
@@ -149,6 +166,9 @@ case "$_uc_raw" in
   *)
     if [ "${_gstack_cfg_batch_loaded:-0}" = "1" ]; then
       if [ -x "$GSTACK_DIR/bin/gstack-config" ] && [ "${_gstack_cfg_b_team_mode:-}" = "true" ]; then CHANNEL=stable; else CHANNEL=main; fi
+      _uc_head=""
+      IFS= read -r _uc_head 2>/dev/null < "$GSTACK_DIR/.git/HEAD" || true
+      if [ "$_uc_head" = "ref: refs/heads/stable" ] && . "$GSTACK_DIR/bin/gstack-update-channel.sh" 2>/dev/null && gstack_stable_only_clone "$GSTACK_DIR"; then CHANNEL=stable; fi
     else
       . "$GSTACK_DIR/bin/gstack-update-channel.sh" 2>/dev/null || gstack_update_channel() { echo main; }
       CHANNEL=$(gstack_update_channel "$GSTACK_DIR" 2>/dev/null) || CHANNEL=main
@@ -270,11 +290,19 @@ _identity_ok() {
 # _write_cache <outcome line> — the outcome plus the identity it was computed for
 # (a non-git install keeps the one-line, version-only cache).
 _write_cache() {
+  [ "$REMINDERS" = "1" ] || return 0
   if [ "$LOCAL_HEAD" = "none" ]; then
     printf '%s\n' "$1" > "$CACHE_FILE"
     return
   fi
   printf '%s\nIDENTITY head=%s remote=%s upstream=%s\n' "$1" "$LOCAL_HEAD" "${_REMOTE_SHA:-none}" "$UPSTREAM" > "$CACHE_FILE"
+}
+
+# _up_to_date — caches that this is the newest version, says it for --force, and ends.
+_up_to_date() {
+  _write_cache "UP_TO_DATE $LOCAL"
+  if [ "$FORCE" = "1" ]; then echo "UP_TO_DATE $LOCAL"; fi
+  exit 0
 }
 
 # _snooze_key <UPGRADE_AVAILABLE line> — the SHA for the equal-version form, else the new version.
@@ -354,6 +382,7 @@ if [ -f "$VERSION_FILE" ]; then
   LOCAL="${LOCAL//[[:space:]]/}"
 fi
 if [ -z "$LOCAL" ]; then
+  if [ "$FORCE" = "1" ]; then echo "CHECK_FAILED could not read the installed version from $VERSION_FILE — update status UNKNOWN, not up-to-date"; fi
   exit 0  # No VERSION file → skip check
 fi
 
@@ -442,13 +471,25 @@ if [ -z "${GSTACK_REMOTE_URL:-}" ]; then
   # Disable credential prompts and apply a 5-second low-speed timeout so a
   # flaky network or captive portal can't hang every skill preamble.
   _REPO_HOST="${REMOTE_REPO#*://}"; _REPO_HOST="${_REPO_HOST#*@}"; _REPO_HOST="${_REPO_HOST%%[/:]*}"
-  _ls_remote_branch() { # <branch> — the tip line of refs/heads/<branch> on REMOTE_REPO; exit 0 and nothing when origin has no such branch
-    GSTACK_HOME="$STATE_DIR" _receipted_git open update-check "${_REPO_HOST:-unknown}" version-ls-remote "update_check!=false" \
+  _ls_remote_branch() { # <branch> [<ref pattern>] — the tip line of refs/heads/<branch> on REMOTE_REPO, and the refs the pattern matches; exit 0 and nothing when origin has no such branch
+    GSTACK_HOME="$STATE_DIR" _receipted_git open update-check "${_REPO_HOST:-unknown}" version-ls-remote "$_CONSENT" \
       bash -c 'GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=5 \
-        git ls-remote "$1" "refs/heads/$2" 2>/dev/null' _ "$REMOTE_REPO" "$1"
+        git ls-remote "$1" "refs/heads/$2" ${3:+"$3"} 2>/dev/null' _ "$REMOTE_REPO" "$@"
   }
-  _LSR_LINE="$(_ls_remote_branch "$CHANNEL")" || _LSR_LINE=""
-  if [ "$CHANNEL" = stable ] && [ -z "$_LSR_LINE" ] && _ls_remote_branch stable >/dev/null 2>&1; then
+  _LSR_TAGS=""
+  if [ "$CHANNEL" = stable ]; then
+    # Without origin's tags nothing says which commit is a release, so the
+    # status is unknown: stable never falls back to main or to the raw file.
+    if ! . "$GSTACK_DIR/bin/gstack-update-channel.sh" 2>/dev/null || ! _LSR_TAGS="$(_ls_remote_branch stable "$GSTACK_RELEASE_TAGS")"; then
+      _write_cache "CHECK_FAILED $LOCAL $(_display_url "$REMOTE_REPO")"
+      [ "$FORCE" = "1" ] && echo "CHECK_FAILED could not read the releases from $(_display_url "$REMOTE_REPO") — update status UNKNOWN, not up-to-date"
+      exit 0
+    fi
+    _LSR_LINE="$(printf '%s\n' "$_LSR_TAGS" | awk '$2 == "refs/heads/stable"')"
+  else
+    _LSR_LINE="$(_ls_remote_branch "$CHANNEL")" || _LSR_LINE=""
+  fi
+  if [ "$CHANNEL" = stable ] && [ -z "$_LSR_LINE" ]; then
     # Before the first release origin has no stable (ls-remote answered, empty):
     # this check follows main, as bin/gstack-session-update (CHANNEL_FALLBACK)
     # and bin/gstack-upgrade do. The cache identity keeps #stable, so the
@@ -459,6 +500,14 @@ if [ -z "${GSTACK_REMOTE_URL:-}" ]; then
   fi
   _REMOTE_SHA="$(echo "$_LSR_LINE" | awk '{print $1}')"
   if echo "$_REMOTE_SHA" | grep -qE '^[0-9a-f]{40}$'; then
+    # Stable's newest commit has no release tag on origin: there is no new
+    # version. Cached for CHECK_FAILED's short TTL, never as UP_TO_DATE: a tag
+    # that arrives later leaves the commit, and so that cache's identity, as is.
+    if [ "$CHANNEL" = stable ] && [ "$_REMOTE_SHA" != "$LOCAL_HEAD" ] && ! gstack_release_tagged "$_REMOTE_SHA" "$_LSR_TAGS"; then
+      _write_cache "CHECK_FAILED $LOCAL stable-not-released"
+      [ "$FORCE" = "1" ] && echo "NOT_RELEASED $(gstack_unreleased_note "$LOCAL" "$_REMOTE_SHA" "$REMOTE_REPO")"
+      exit 0
+    fi
     # The same channel SHA, HEAD and upstream as the cache: its outcome still holds.
     if [ "$(_identity_field remote)" = "$_REMOTE_SHA" ] && _identity_ok; then
       case "$CACHED" in
@@ -479,7 +528,7 @@ if [ -z "${GSTACK_REMOTE_URL:-}" ]; then
   fi
 fi
 
-# Fallback: branch-pinned URL when ls-remote is unavailable (no git, no
+# Fallback: branch-pinned URL when main's ls-remote is unavailable (no git, no
 # network, mirror without refs/heads/main) or when GSTACK_REMOTE_URL was
 # explicitly overridden.
 if [ -z "$REMOTE" ]; then
@@ -508,8 +557,7 @@ if [ "$LOCAL" = "$REMOTE" ]; then
   # release. Ask GitHub how the two commits relate (status, ahead_by); page 2
   # of one commit per page carries the counts without the file list.
   if [ -z "${_REMOTE_SHA:-}" ] || [ "$LOCAL_HEAD" = "none" ] || [ "$_REMOTE_SHA" = "$LOCAL_HEAD" ]; then
-    _write_cache "UP_TO_DATE $LOCAL"
-    exit 0
+    _up_to_date
   fi
   _CMP_URL="$COMPARE_API/${LOCAL_HEAD}...${_REMOTE_SHA}?per_page=1&page=2"
   _CMP="$(_receipted_version_fetch "$_CMP_URL" | tr -s '\n\r\t ' ' ')"
@@ -517,8 +565,7 @@ if [ "$LOCAL" = "$REMOTE" ]; then
   _AHEAD="${_CMP_STATUS#* }"
   case "${_CMP_STATUS% *}" in
     identical|behind)
-      _write_cache "UP_TO_DATE $LOCAL"
-      exit 0 ;;
+      _up_to_date ;;
     ahead)
       if [ "${_AHEAD:-0}" -gt 0 ] 2>/dev/null; then
         NEW="$LOCAL+$_AHEAD $(printf '%s' "$_REMOTE_SHA" | cut -c1-7)"
@@ -544,8 +591,7 @@ else
   # emit a backwards UPGRADE_AVAILABLE line.
   _HIGHER="$(printf '%s\n%s\n' "$LOCAL" "$REMOTE" | sort -V | tail -1)"
   if [ "$_HIGHER" != "$REMOTE" ]; then
-    _write_cache "UP_TO_DATE $LOCAL"
-    exit 0
+    _up_to_date
   fi
 fi
 
@@ -557,7 +603,7 @@ fi
 
 # Log upgrade_prompted event (only on slow-path fetch, not cached replays)
 TEL_CMD="$GSTACK_DIR/bin/gstack-telemetry-log"
-if [ -x "$TEL_CMD" ]; then
+if [ "$REMINDERS" = "1" ] && [ -x "$TEL_CMD" ]; then
   "$TEL_CMD" --event-type upgrade_prompted --skill "" --duration 0 \
     --outcome success --session-id "update-$$-$(date +%s)" 2>/dev/null &
 fi

@@ -8,7 +8,7 @@
 import type { TabSession } from './tab-session';
 import type { BrowserManager } from './browser-manager';
 import { consoleBuffer, networkBuffer, dialogBuffer, formatNetworkEntryLine } from './buffers';
-import type { Page, Frame } from 'playwright';
+import type { Page, Frame, ElementHandle } from 'playwright';
 import * as fs from 'fs';
 import * as path from 'path';
 import { TEMP_DIR } from './platform';
@@ -16,6 +16,7 @@ import { inspectElement, formatInspectorResult, getModificationHistory } from '.
 import { validateReadPath, validateOutputPath } from './path-security';
 import { stripLoneSurrogates } from './sanitize';
 import { extractCleanText } from './clean-text';
+import { limitedClient, visibleCookie, visibleEntry } from './agent-sites';
 // Re-export for backward compatibility (tests import from read-commands)
 export { validateReadPath } from './path-security';
 
@@ -265,8 +266,19 @@ export function writeEvalResult(outPath: string, str: string, opts: { raw: boole
  * Extract clean text from a page (strips script/style/noscript/svg).
  * Exported for DRY reuse in meta-commands (diff).
  */
-export async function getCleanText(page: Page | Frame): Promise<string> {
-  return extractCleanText(page);
+export async function getCleanText(page: Page | Frame, scope?: ElementHandle<Element>): Promise<string> {
+  return extractCleanText(page, undefined, scope);
+}
+
+/** What `text [selector|@ref]` reads: the page or chosen frame, or one element and the frame it is in. */
+export async function textSource(session: TabSession, selector?: string): Promise<{ target: Page | Frame; scope?: ElementHandle<Element> }> {
+  const target = session.getActiveFrameOrPage();
+  if (!selector) return { target };
+  const resolved = await session.resolveRef(selector);
+  const locator = 'locator' in resolved ? resolved.locator : target.locator(resolved.selector);
+  if (await locator.count() === 0) throw new Error(`Selector not found: ${selector}`);
+  const scope = await locator.elementHandle({ timeout: 5000 }) as ElementHandle<Element>;
+  return { target: await scope.ownerFrame() ?? target, scope };
 }
 
 /**
@@ -295,7 +307,7 @@ export function assertJsOriginAllowed(bm: BrowserManager, pageUrl: string): void
   if (!allowed) {
     throw new Error(
       `JS execution blocked: current page (${hostname}) does not match any cookie-imported domain. ` +
-      `Imported cookies for: ${[...importedDomains].join(', ')}. ` +
+      (limitedClient() ? '' : `Imported cookies for: ${[...importedDomains].join(', ')}. `) +
       `This prevents cross-origin cookie exfiltration. Navigate to an imported domain or run without imported cookies.`
     );
   }
@@ -322,6 +334,13 @@ function formatOtherTabsFooter(otherTabCount: number): string {
   const noun = otherTabCount === 1 ? 'entry' : 'entries';
   return `${otherTabCount} ${noun} on other tabs; pass --all-tabs`;
 }
+
+/** The log entries the running client may see: all of them, unless it is limited to certain sites. */
+function shown<T extends { sites?: string[]; tabId?: number; url?: string }>(entries: T[], bm: BrowserManager): T[] {
+  return limitedClient() ? entries.filter(e => visibleEntry(e, id => bm.getTabOwner(id))) : entries;
+}
+
+const showResponse = (bm: BrowserManager) => (entry: { sites?: string[]; tabId?: number; url: string }) => visibleEntry(entry, id => bm.getTabOwner(id));
 
 function filterEntriesByTab<T extends { tabId?: number }>(
   allEntries: T[],
@@ -353,7 +372,12 @@ export async function handleReadCommand(
 
   switch (command) {
     case 'text': {
-      return getCleanText(target);
+      const source = await textSource(session, args[0]);
+      try {
+        return await getCleanText(source.target, source.scope);
+      } finally {
+        await source.scope?.dispose();
+      }
     }
 
     case 'html': {
@@ -517,8 +541,8 @@ export async function handleReadCommand(
       }
       const errorsOnly = flags.has('--errors');
       const baseEntries = errorsOnly
-        ? consoleBuffer.toArray().filter(e => e.level === 'error' || e.level === 'warning')
-        : consoleBuffer.toArray();
+        ? shown(consoleBuffer.toArray(), bm).filter(e => e.level === 'error' || e.level === 'warning')
+        : shown(consoleBuffer.toArray(), bm);
       const { entries, otherTabCount } = filterEntriesByTab(baseEntries, activeTabId, allTabs);
       const body = entries.length === 0
         ? (errorsOnly ? '(no console errors)' : '(no console messages)')
@@ -542,6 +566,7 @@ export async function handleReadCommand(
           const listener = getCaptureListener();
           if (listener) page.removeListener('response', listener);
           const result = stopCapture();
+          if (limitedClient()) return 'Network capture stopped. See the responses with network --bodies.';
           return `Network capture stopped. ${result.count} responses captured (${result.sizeKB}KB).`;
         }
 
@@ -549,9 +574,9 @@ export async function handleReadCommand(
         if (isCaptureActive()) return 'Capture already active. Use --capture stop first.';
         const filterIdx = args.indexOf('--filter');
         const filterPattern = filterIdx >= 0 ? args[filterIdx + 1] : undefined;
-        const info = startCapture(filterPattern);
         // Attach listener to current page
         const page = bm.getPage();
+        const info = startCapture(filterPattern, page, resolveCurrentTabId(bm, page));
         const listener = getCaptureListener();
         if (listener) page.on('response', listener);
         return `Network capture started${info.filter ? ` (filter: ${info.filter})` : ''}. Use --capture stop to stop.`;
@@ -563,7 +588,7 @@ export async function handleReadCommand(
         const exportPath = args[1];
         if (!exportPath) throw new Error('Usage: network --export <path>');
         vop(exportPath);
-        const count = exportCapture(exportPath);
+        const count = exportCapture(exportPath, showResponse(bm));
         return `Exported ${count} captured responses to ${exportPath}`;
       }
 
@@ -581,11 +606,11 @@ export async function handleReadCommand(
 
       if (flags.has('--bodies')) {
         const { getCaptureBuffer } = await import('./network-capture');
-        return getCaptureBuffer().summary();
+        return getCaptureBuffer().summary(showResponse(bm));
       }
 
       // Default: show request metadata (active tab + untagged, or all tabs with --all-tabs)
-      const { entries, otherTabCount } = filterEntriesByTab(networkBuffer.toArray(), activeTabId, allTabs);
+      const { entries, otherTabCount } = filterEntriesByTab(shown(networkBuffer.toArray(), bm), activeTabId, allTabs);
       const body = entries.length === 0
         ? '(no network requests)'
         : entries.map(e => formatNetworkEntryLine(e)).join('\n');
@@ -604,7 +629,7 @@ export async function handleReadCommand(
         }
         return 'Dialog buffer cleared.';
       }
-      const { entries, otherTabCount } = filterEntriesByTab(dialogBuffer.toArray(), activeTabId, allTabs);
+      const { entries, otherTabCount } = filterEntriesByTab(shown(dialogBuffer.toArray(), bm), activeTabId, allTabs);
       const body = entries.length === 0
         ? '(no dialogs captured)'
         : entries.map(e =>
@@ -645,7 +670,7 @@ export async function handleReadCommand(
     }
 
     case 'cookies': {
-      const cookies = await page.context().cookies();
+      const cookies = (await page.context().cookies()).filter(visibleCookie);
       // Redact cookie values that look like secrets (consistent with storage redaction)
       const redacted = cookies.map(c => {
         if (SENSITIVE_COOKIE_NAME.test(c.name) || SENSITIVE_COOKIE_VALUE.test(c.value)) {

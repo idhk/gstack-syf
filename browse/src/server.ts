@@ -10,12 +10,15 @@
  * State:
  *   State file: <project-root>/.gstack/browse.json (set via BROWSE_STATE_FILE env)
  *   Log files:  <project-root>/.gstack/browse-{console,network,dialog}.log
- *   Port:       random 10000-60000 (or BROWSE_PORT env for debug override)
+ *   Port:       random 10000-60000, or the one the side panel knows (or BROWSE_PORT env for debug override)
  */
 
 import { BrowserManager, markDaemonProcess } from './browser-manager';
 import { runInRequestTab } from './session-tabs';
-import { handleReadCommand, hasOutArg } from './read-commands';
+import { runOnSites } from './site-guard';
+import { keepFilePrivate, keepStateDirPrivate } from './agent-sites';
+import { panelKeyFile, panelPort, rememberPanelPort } from './panel-key';
+import { handleReadCommand, hasOutArg, textSource } from './read-commands';
 import { handleWriteCommand } from './write-commands';
 import { handleMetaCommand } from './meta-commands';
 import { hasActivePicker } from './cookie-picker-routes';
@@ -31,10 +34,10 @@ import {
   initRegistry, validateToken as validateScopedToken, checkScope, checkDomain,
   checkRate, recordCommand, isRootToken, type TokenInfo,
 } from './token-registry';
-import { resolveConfig, ensureStateDir, readVersionHash, resolveChromiumProfile, cleanSingletonLocks, isPairAgentEnabled } from './config';
+import { resolveConfig, resolveGstackHome, ensureStateDir, readVersionHash, resolveChromiumProfile, cleanSingletonLocks, isPairAgentEnabled } from './config';
 import {
   isSessionPersistEnabled, persistSessionState, restoreSessionState,
-  sessionPersistIntervalMs, SESSION_STATE_FILE,
+  sessionPersistIntervalMs, SESSION_STATE_FILE, SESSION_RESTORE_BUSY, SESSION_RESTORE_WAIT_MS, settledWithin, WITHOUT_SAVED_TABS,
 } from './session-persist';
 import { emitActivity } from './activity';
 import { initAuditLog, writeAuditEntry } from './audit';
@@ -45,13 +48,13 @@ import { runCodeServerAdapter, buildTabBusyWithRunCodeResult, isBlockedByRunCode
 import { safeUnlink, safeUnlinkQuiet, safeKill } from './error-handling';
 import { didErrorNotReachPage, formatErrorWithDiagnostics, wrapError } from './error-diagnostics';
 import {
-  findAvailablePort, formatExplicitPortUnavailableError, formatRandomPortUnavailableError,
+  findAvailablePort, isPortAvailable, formatExplicitPortUnavailableError, formatRandomPortUnavailableError,
 } from './port-allocator';
 import { acquireAgentStateLock, readAgentRecord, clearAgentRecord, isOurAgent, isAgentRecordLive, isAgentRecordGone, stopAgentByRecord, spawnTerminalAgent } from './terminal-agent-control';
 import { isProcessAlive } from './error-handling';
-import { allowedExtensionOrigin } from './extension-id';
 import { sanitizeBody, stripLoneSurrogates } from './sanitize';
 import { startSocksBridge, testUpstream, type BridgeHandle } from './socks-bridge';
+import { windowsSandboxNotice } from './chromium-sandbox';
 import { withRefusal } from './public-only';
 import { readPublicOnlySetting, startPublicOnlyProxy } from './public-only-proxy';
 import { parseProxyConfig, toUpstreamConfig, ProxyConfigError, serverProxyEnv, directProxyLogLine } from './proxy-config';
@@ -302,31 +305,7 @@ const TUNNEL_PATHS = new Set<string>([
   '/command',
 ]);
 
-/**
- * POST /extension-token releases AUTH_TOKEN only to an Origin of exactly the
- * pinned extension, or the one set with `gstack-config set browse_extension_id`
- * (browse/src/extension-id.ts, shared with the terminal agent's /ws gate).
- */
 export { GSTACK_EXTENSION_ID } from './extension-id';
-
-/**
- * The extension-origin auth check (POST /extension-token): Origin is exactly
- * the pinned extension and Host is loopback. Defense-in-depth alongside the
- * 127.0.0.1 bind: a DNS-rebinding page can't present a localhost Host header.
- * Host arrives as '127.0.0.1:34567', so parse out the hostname — never compare
- * the raw header (which carries the port) against a literal.
- */
-function isPinnedExtensionRequest(req: Request): boolean {
-  let hostname: string | null = null;
-  try {
-    hostname = new URL(`http://${req.headers.get('host') ?? ''}`).hostname;
-  } catch (err) {
-    if (!(err instanceof TypeError)) throw err;  // TypeError = malformed Host
-  }
-  const originOk = req.headers.get('origin') === allowedExtensionOrigin();
-  const hostOk = hostname === '127.0.0.1' || hostname === 'localhost';
-  return originOk && hostOk;
-}
 
 export { TUNNEL_COMMANDS, canDispatchOverTunnel };
 
@@ -393,7 +372,7 @@ type StartTunnelResult =
  * Start the ngrok tunnel using the dual-listener pattern: bind a dedicated
  * tunnel-surface listener on an ephemeral 127.0.0.1 port and point
  * ngrok.forward() at THAT port — the local listener (which serves
- * /extension-token, /cookie-picker, /inspector/*, welcome, etc.) is never
+ * /cookie-picker, /inspector/*, welcome, etc.) is never
  * exposed to ngrok. Shared by the /tunnel/start route handler (which passes
  * its in-closure makeFetchHandler('tunnel')) and the BROWSE_TUNNEL=1
  * auto-start flow in start() (which passes handle.fetchTunnel from the
@@ -920,14 +899,24 @@ let isShuttingDown = false;
 // snapshot — a tick landing during browser teardown would otherwise overwrite
 // the good final snapshot with a degraded one (zero tabs).
 let sessionPersistInterval: ReturnType<typeof setInterval> | null = null;
+// The saved tabs coming back after a restart (BROWSE_PERSIST_STATE=1); null once
+// they are. Until then commands wait for them, and nothing is saved: a snapshot
+// of half the tabs would replace the good one on disk.
+let sessionRestore: Promise<void> | null = null;
 
 // Port allocation lives in port-allocator.ts (#2314, decision 8) so the
 // terminal-agent shares the SAME fixed 10000-60000 scan range instead of
 // binding port:0 into the OS ephemeral range. The imports at the top of
 // this file re-expose the pieces __testInternals__ pins.
 
-// Find port: explicit BROWSE_PORT, or random in 10000-60000
-function findPort(): Promise<number> {
+// Find port: explicit BROWSE_PORT, else the one the side panel knows, or random in 10000-60000
+async function findPort(): Promise<number> {
+  const known = BROWSE_PORT ? null : panelPort(config.stateDir);
+  // The daemon before this one may still be closing.
+  for (let attempt = 0; known && attempt < 5; attempt++) {
+    if (await isPortAvailable(known)) return known;
+    await Bun.sleep(200);
+  }
   return findAvailablePort(BROWSE_PORT);
 }
 
@@ -1150,9 +1139,10 @@ async function handleCommandInternalImpl(
       // WARNINGS on the outgoing envelope so the model can see what it
       // would have otherwise trusted silently.
       if (isScoped && DOM_CONTENT_COMMANDS.has(command)) {
-        const page = session.getPage();
+        // Find the element before marking: one added while the lookup waits would go unmarked.
+        const { target, scope } = command === 'text' ? await textSource(session, args[0]) : { target: session.getPage(), scope: undefined };
         try {
-          const strippedDescs = await markHiddenElements(page);
+          const strippedDescs = await markHiddenElements(target, scope);
           if (strippedDescs.length > 0) {
             console.warn(`[browse] Content security: ${strippedDescs.length} hidden elements flagged on ${command} for ${tokenInfo.clientId}`);
             hiddenContentWarnings = strippedDescs.slice(0, 8).map(d =>
@@ -1163,13 +1153,13 @@ async function handleCommandInternalImpl(
             }
           }
           if (command === 'text') {
-            const target = session.getActiveFrameOrPage();
-            result = await getCleanTextWithStripping(target);
+            result = await getCleanTextWithStripping(target, scope);
           } else {
             result = await handleReadCommand(command, args, session, browserManager);
           }
         } finally {
-          await cleanupHiddenMarkers(page);
+          await cleanupHiddenMarkers(target, scope);
+          await scope?.dispose();
         }
       } else {
         result = await handleReadCommand(command, args, session, browserManager);
@@ -1331,7 +1321,11 @@ async function handleCommandInternal(
   tokenInfo?: TokenInfo | null,
   opts?: { skipRateCheck?: boolean; skipActivity?: boolean; chainDepth?: number },
 ): Promise<CommandResult> {
-  const cr = await runInRequestTab(browserManager, body, tokenInfo, () => handleCommandInternalImpl(body, tokenInfo, opts));
+  if (sessionRestore && !WITHOUT_SAVED_TABS.has(canonicalizeCommand(String(body?.command)))
+    && !(await settledWithin(sessionRestore, SESSION_RESTORE_WAIT_MS))) {
+    return { status: 503, json: true, didNotReachPage: true, result: JSON.stringify({ error: SESSION_RESTORE_BUSY }) };
+  }
+  const cr = await runInRequestTab(browserManager, body, tokenInfo, () => runOnSites(browserManager, body, tokenInfo, () => handleCommandInternalImpl(body, tokenInfo, opts)));
   return { ...cr, result: stripLoneSurrogates(cr.result) };
 }
 
@@ -1512,6 +1506,9 @@ export function buildFetchHandler(cfg: ServerConfig): ServerHandle {
   // Owning init here (instead of at module load) means cfg.authToken is the
   // single source of truth for the registry root token.
   ensureStateDir(cfg.config);
+  [config.stateDir, cfg.config.stateDir, resolveGstackHome()].forEach(keepStateDirPrivate);
+  [config.stateFile, cfg.config.stateFile, path.join(resolveGstackHome(), '.auth.json'), panelKeyFile(),
+    ...[config.stateDir, cfg.config.stateDir].map((dir) => path.join(dir, 'terminal-internal-token'))].forEach(keepFilePrivate);
   initAuditLog(cfg.config.auditLog);
   initRegistry(cfg.authToken);
 
@@ -1706,14 +1703,15 @@ export function buildFetchHandler(cfg: ServerConfig): ServerHandle {
     // intact). The .catch is attached to the persist promise itself so a
     // late rejection after losing the race can't become an unhandled
     // rejection.
-    if (isSessionPersistEnabled()) {
-      const finalSnapshot = persistSessionState(cfgBrowserManager, path.join(config.stateDir, SESSION_STATE_FILE))
+    if (isSessionPersistEnabled() && !sessionRestore) {
+      let late = false;
+      const finalSnapshot = persistSessionState(cfgBrowserManager, path.join(config.stateDir, SESSION_STATE_FILE), () => !late)
         .catch((err: any) => {
           console.warn(`[browse] SESSION_PERSIST_FAILED at shutdown: ${err?.message ?? err}`);
         });
       await Promise.race([
         finalSnapshot,
-        new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
+        new Promise<void>((resolve) => setTimeout(() => { late = true; resolve(); }, 2_000)),
       ]);
     }
 
@@ -1783,9 +1781,12 @@ export function buildFetchHandler(cfg: ServerConfig): ServerHandle {
     await activeShutdown?.(code ?? 2);
   };
 
+  // The side panel in the browser we started learns the port and the key from us.
+  if (browsePort > 0) cfgBrowserManager.connectExtension?.({ port: browsePort, token: authToken });
+
   // Everything a route handler may use. Handlers get the cfg-provided
   // BrowserManager and auth checks as functions; the raw token reaches only
-  // the two bootstrap routes that hand it on (see RouteContext).
+  // the cookie picker, which passes it to its sub-router, and /panel-connect (see RouteContext).
   const routeCtx: RouteContext = {
     browserManager: cfgBrowserManager,
     startTime,
@@ -1794,10 +1795,10 @@ export function buildFetchHandler(cfg: ServerConfig): ServerHandle {
     isRootRequest,
     getTokenInfo,
     hasSseCookie: (req) => validateSseSessionToken(extractSseCookie(req)),
-    isPinnedExtensionRequest,
     isRootTokenValue: (token) => token !== null && token === authToken,
     bootstrapRootToken: authToken,
     resetIdleTimer,
+    rememberPanelPort: () => rememberPanelPort(cfg.config.stateDir, browsePort),
     terminal: { readPort: readTerminalPort, grantToken: grantPtyToken, restartSession: restartPtySession },
     tunnel: {
       state: () => ({ active: tunnelActive, url: tunnelUrl, hasListener: tunnelServer !== null }),
@@ -2017,6 +2018,7 @@ export async function start() {
     ...(process.env.BROWSE_CONFIG_HASH ? { configHash: process.env.BROWSE_CONFIG_HASH } : {}),
     ...(proxyUrl ? { proxy: redactProxyUrl(proxyUrl), proxySource, ...(publicOnly.on ? {} : { proxyBypass }) } : proxyDirect ? { proxyDirect } : {}), // #915/#3440 refusal detail
     ...(publicOnly.on ? { publicOnly: true } : {}),
+    ...(windowsSandboxNotice() ? { sandboxNotice: windowsSandboxNotice() } : {}),
     // Xvfb child PID + start-time + display so disconnect (or a future
     // daemon launch on this state file) can validate-then-cleanup orphans
     // without clobbering a recycled PID.
@@ -2065,11 +2067,11 @@ export async function start() {
   // restore re-creates tabs sequentially with up-to-15s goto timeouts while
   // the CLI's readiness probe gives up at 8s — one slow/unreachable saved
   // URL must never make every `$B` command report "Server failed to start".
-  // Fire-and-forget: a restore failure is logged and never affects the
-  // daemon.
+  // A restore failure is logged and never affects the daemon. Commands that
+  // arrive meanwhile wait in handleCommandInternal.
   if (!skipBrowser && isSessionPersistEnabled() && browserManager.getConnectionMode() === 'launched') {
     const sessionStatePath = path.join(config.stateDir, SESSION_STATE_FILE);
-    restoreSessionState(browserManager, sessionStatePath)
+    sessionRestore = restoreSessionState(browserManager, sessionStatePath)
       .then((restored) => {
         if (restored) {
           // Counts come from the deserialized snapshot itself — no extra
@@ -2081,7 +2083,8 @@ export async function start() {
       })
       .catch((err: any) => {
         console.warn(`[browse] SESSION_RESTORE_FAILED: ${err?.message ?? err}`);
-      });
+      })
+      .finally(() => { sessionRestore = null; });
     let persistWarned = false;
     // In-flight guard: never start a new snapshot while the previous one is
     // still pending (a slow page.evaluate would otherwise pile up ticks).
@@ -2091,9 +2094,9 @@ export async function start() {
       // a tick that fires during browser teardown snapshots a degraded state
       // (zero tabs) over the good final snapshot.
       if (isShuttingDown) return;
-      if (persistInFlight) return; // skip the tick
+      if (persistInFlight || sessionRestore) return; // skip the tick
       persistInFlight = true;
-      persistSessionState(browserManager, sessionStatePath)
+      persistSessionState(browserManager, sessionStatePath, () => !isShuttingDown)
         .catch((err: any) => {
           // Warn once — a full disk must not spam the log every 30s, and a
           // snapshot failure must never kill the daemon (R3).

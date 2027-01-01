@@ -339,10 +339,12 @@ export function directProxyLogLine(env: NodeJS.ProcessEnv, platform: NodeJS.Plat
  * land outside the redacted userinfo.
  * A userinfo that opens with a known scheme (`https:bob@host:3128`, the
  * slash-less spelling the URL parser reads as an `https://` URL with user
- * `bob`) is a scheme, not credentials, so it is excluded too.
+ * `bob`) is a scheme, not credentials, so it is excluded too. So is a scheme browse has no
+ * support for, but only before `user:pass@` (`socks4:bob:pw@host:1080`): a host
+ * or a user that is really called `socks` or `ftp` stays a proxy.
  */
 const SCHEMELESS_PROXY_RE = /^(?:[^/\\?#@\s]+@)?(?:\[[0-9a-f:.]+\]|(?=[^:]*[a-z.])[^/\\?#@\s:[\]]+)(?::\d+)?$/i;
-const LEADING_SCHEME_RE = /^(?:https?|socks5h?):/i;
+const LEADING_SCHEME_RE = /^(?:https?|socks5h?):|^(?:socks4?a?|ftp|wss?):[^:@]*:[^@]*@/i;
 
 /**
  * Resolve the proxy for this invocation (#915). Env URLs go through
@@ -357,7 +359,7 @@ const LEADING_SCHEME_RE = /^(?:https?|socks5h?):/i;
  * --proxy and BROWSE_PROXY_URL are explicit browse settings and still fail
  * closed, scheme required.
  */
-export function resolveProxy(flagUrl: string | null, env: NodeJS.ProcessEnv, publicOnly = false): ResolvedProxy {
+export function resolveProxy(flagUrl: string | null, env: NodeJS.ProcessEnv, publicOnly = false, platform: NodeJS.Platform = process.platform): ResolvedProxy {
   const direct = (warning: string | null = null): ResolvedProxy => ({ url: null, source: null, noProxyRules: null, bypass: null, warning });
   let source: string;
   let raw: string;
@@ -375,7 +377,9 @@ export function resolveProxy(flagUrl: string | null, env: NodeJS.ProcessEnv, pub
       parseProxyConfig({ proxyUrl: raw });
     } catch (err) {
       if (!(err instanceof ProxyConfigError)) throw err;
-      return direct(`${source} is not a proxy URL browse can use (${err.message}; ${err.hint}), so browse connects directly. ` +
+      // Public-only: Chromium goes through browse's own guard, which connects directly.
+      const route = publicOnly || forcesDirect(env, platform) ? 'browse connects directly' : 'browse sets no proxy, but the system proxy settings can still apply';
+      return direct(`${source} is not a proxy URL browse can use (${err.message}; ${err.hint}), so ${route}. ` +
         `fix: export ${source}=http://host:port (or socks5://), or set BROWSE_PROXY_URL=direct to silence this (on macOS and Windows that also makes Chromium bypass the system proxy settings). see ${PROXY_TROUBLESHOOTING}`);
     }
   }

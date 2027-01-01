@@ -14,7 +14,7 @@ import * as path from 'path';
 import { bunIsolationArgs } from '../lib/bun-isolation';
 import { MODEL_CATALOG } from '../lib/model-catalog';
 import { runGeneration } from '../scripts/gen-skill-docs';
-import { ModuleError, excludedSkillDirs, loadLoadouts, moduleCatalog, normalizeModelId, rungFor, selectModules, validateLoadouts, type ModuleErrorCode } from '../scripts/modules';
+import { ModuleError, RETIRED_MODULES, excludedSkillDirs, loadLoadouts, moduleCatalog, normalizeModelId, rungFor, selectModules, validateLoadouts, type ModuleErrorCode } from '../scripts/modules';
 import { LOCK_FILE, renderLoadout, type LoadoutLock } from '../scripts/modules-render';
 import { applySectionGuards } from '../scripts/resolvers/sections';
 import { PREAMBLE_MODULE_IDS, preambleSections } from '../scripts/resolvers/preamble';
@@ -73,7 +73,7 @@ describe('modules/loadouts.json', () => {
   test('the catalog derives every module kind from its source files', () => {
     const ids = new Set(catalog.map(e => e.id));
     expect(ids.has('skill:gstack')).toBe(true);
-    expect(ids.has('section:office-hours/second-opinion')).toBe(true);
+    expect(ids.has('section:office-hours/design-and-handoff')).toBe(true);
     expect(ids.has('overlay:opus-4-8')).toBe(true);
     expect(ids.has('overlay:particle')).toBe(true);
     for (const id of PREAMBLE_MODULE_IDS) expect(ids.has(id)).toBe(true);
@@ -115,7 +115,7 @@ describe('modules/loadouts.json', () => {
     expect(problems).toContain('default.mid names no loadout');
     expect(problems).toContain('default.light names no loadout');
     expect(problems).toContain('loadouts.noship.base names no loadout');
-    expect(problems).toContain('excludes skill:ship, which holds pinned section:ship/');
+    expect(problems).toContain('loadouts.noship excludes pinned skill:ship');
     expect(problems).toContain('matches more than one rung');
   });
 });
@@ -124,7 +124,7 @@ describe('selectModules', () => {
   test('lean (default) and an empty spec render committed bytes (no filter); full opts into preambleMode full', () => {
     expect(selectModules({ loadout: 'lean' })).toBeNull();
     expect(selectModules({})).toBeNull();
-    expect(selectModules({ modules: 'lean,-section:office-hours/second-opinion,+section:office-hours/second-opinion' })).toBeNull();
+    expect(selectModules({ modules: 'lean,-section:office-hours/design-and-handoff,+section:office-hours/design-and-handoff' })).toBeNull();
     const fullSel = selectModules({ loadout: 'full' })!;
     expect(fullSel).not.toBeNull();
     expect(fullSel.name).toBe('full');
@@ -140,22 +140,22 @@ describe('selectModules', () => {
     expect(excludedSkillDirs(s)).toEqual(['design-shotgun']);
   });
 
-  test('legacy section:review/adversarial module id resolves to section:review/edge-case-audit', () => {
-    const legacy = selectModules({ modules: 'full,-section:review/adversarial' })!;
-    const current = selectModules({ modules: 'full,-section:review/edge-case-audit' })!;
-    expect(legacy.spec).toBe('full,-section:review/edge-case-audit');
-    expect(legacy.specSha256).toBe(current.specSha256);
-    expect([...legacy.excluded]).toEqual(['section:review/edge-case-audit']);
-    const custom = structuredClone(manifest);
-    custom.loadouts.custom = { base: 'full', exclude: ['section:review/adversarial'] };
-    expect(validateLoadouts(custom, catalog, CORPUS)).toEqual([]);
-    const legacyPinned = structuredClone(manifest);
-    legacyPinned.pinned = [...legacyPinned.pinned, 'section:review/adversarial'];
-    const pinnedCatalog = moduleCatalog(legacyPinned);
-    expect(validateLoadouts(legacyPinned, pinnedCatalog, CORPUS)).toEqual([]);
-    expect(pinnedCatalog.find(e => e.id === 'section:review/edge-case-audit')?.pinned).toBe(true);
-    legacyPinned.loadouts.drop = { base: 'full', exclude: ['section:review/edge-case-audit'] };
-    expect(validateLoadouts(legacyPinned, pinnedCatalog, CORPUS).join('\n')).toContain('excludes pinned section:review/edge-case-audit');
+  test('a saved spec or loadout that names a module gstack no longer ships keeps working', () => {
+    const plain = selectModules({ modules: 'full,-skill:design-shotgun' })!;
+    for (const id of RETIRED_MODULES) {
+      expect(catalog.some(e => e.id === id), id).toBe(false);
+      const saved = selectModules({ modules: `full,-${id},-skill:design-shotgun` })!;
+      expect(saved.spec).toBe(plain.spec);
+      expect([...saved.excluded]).toEqual([...plain.excluded]);
+      expect(selectModules({ modules: `full,-${id}` })).toEqual(selectModules({ loadout: 'full' }));
+      const custom = structuredClone(manifest);
+      custom.loadouts.custom = { base: 'full', exclude: [id] };
+      custom.pinned = [...custom.pinned, id];
+      expect(validateLoadouts(custom, catalog, CORPUS)).toEqual([]);
+    }
+  });
+
+  test('a name every object has is not a module', () => {
     const protoBad = structuredClone(manifest);
     protoBad.loadouts.bad = { base: 'full', exclude: ['constructor'] };
     protoBad.pinned = [...protoBad.pinned, 'constructor'];
@@ -167,12 +167,11 @@ describe('selectModules', () => {
 
   test('bad input is refused with a code, never a fallback to full', () => {
     expect(codeOf(() => selectModules({ loadout: 'nope' }))).toBe('LOADOUT_UNKNOWN');
-    expect(codeOf(() => selectModules({ modules: 'full,skill:qa' }))).toBe('MODULE_SPEC_INVALID');
+    expect(codeOf(() => selectModules({ modules: 'full,skill:office-hours' }))).toBe('MODULE_SPEC_INVALID');
     expect(codeOf(() => selectModules({ loadout: 'full', modules: 'full' }))).toBe('MODULE_SPEC_INVALID');
-    expect(codeOf(() => selectModules({ loadout: 'full,-skill:qa' }))).toBe('MODULE_SPEC_INVALID');
+    expect(codeOf(() => selectModules({ loadout: 'full,-skill:office-hours' }))).toBe('MODULE_SPEC_INVALID');
     expect(codeOf(() => selectModules({ modules: 'full,-skill:nope' }))).toBe('MODULE_UNKNOWN');
     expect(codeOf(() => selectModules({ modules: 'full,-preamble:bash' }))).toBe('MODULE_PINNED');
-    expect(codeOf(() => selectModules({ modules: 'full,-section:ship/adversarial' }))).toBe('MODULE_PINNED');
     expect(codeOf(() => selectModules({ modules: 'full,-skill:ship' }))).toBe('MODULE_PINNED');
     expect(codeOf(() => selectModules({ modules: 'full,-skill:autoplan' }))).toBe('MODULE_PINNED');
     expect(codeOf(() => selectModules({ loadout: 'constructor' }))).toBe('LOADOUT_UNKNOWN');
@@ -199,9 +198,9 @@ describe('render filter units', () => {
   });
 
   test('section guards vanish under full and drop their text when the section is excluded', () => {
-    const text = 'a\n{{IF_SECTION:second-opinion}}offer\n{{/IF_SECTION}}b';
+    const text = 'a\n{{IF_SECTION:design-and-handoff}}offer\n{{/IF_SECTION}}b';
     expect(applySectionGuards(text, ctx())).toBe('a\noffer\nb');
-    expect(applySectionGuards(text, ctx({ modules: filter(['section:office-hours/second-opinion']) }))).toBe('a\nb');
+    expect(applySectionGuards(text, ctx({ modules: filter(['section:office-hours/design-and-handoff']) }))).toBe('a\nb');
     expect(() => applySectionGuards('{{IF_SECTION:nope}}x{{/IF_SECTION}}', ctx())).toThrow('no section "nope"');
   });
 
@@ -225,7 +224,7 @@ describe('render filter units', () => {
 });
 
 describe('gstack-modules render', () => {
-  const spec = 'full,-section:office-hours/second-opinion,-section:office-hours/visual-design,-preamble:writing-style,-overlay:claude,-skill:design-shotgun';
+  const spec = 'full,-section:office-hours/design-and-handoff,-section:spec/gate-and-file,-preamble:writing-style,-overlay:claude,-skill:design-shotgun';
   const readLock = (dir: string) => JSON.parse(fs.readFileSync(path.join(dir, LOCK_FILE), 'utf-8')) as LoadoutLock;
   const ensureArm = async (dir: string) => { if (!fs.existsSync(path.join(dir, LOCK_FILE))) await renderLoadout({ host: 'claude', selection: selectModules({ modules: spec }), outDir: dir }); };
 
@@ -234,13 +233,12 @@ describe('gstack-modules render', () => {
     const lock = await renderLoadout({ host: 'claude', selection: selectModules({ modules: spec }), outDir: out });
     const skill = fs.readFileSync(path.join(out, 'office-hours/SKILL.md'), 'utf-8');
     expect(skill).toContain('<!-- loadout: adhoc -->');
-    expect(skill).not.toContain('Want a second opinion');
-    expect(skill).not.toContain('## Phase 4.25: Visual design');
-    expect(skill).toContain('> Not loaded in the adhoc loadout: skip running the Phase 3.5 second opinion');
-    expect(skill).not.toContain('sections/second-opinion.md');
-    expect(fs.existsSync(path.join(out, 'office-hours/sections/second-opinion.md'))).toBe(false);
-    expect(fs.existsSync(path.join(out, 'office-hours/sections/design-and-handoff.md'))).toBe(true);
-    expect(skill).toContain(`${out}/office-hours/sections/design-and-handoff.md`);
+    expect(skill).toContain('> Not loaded in the adhoc loadout: skip ');
+    expect(skill).not.toContain('sections/design-and-handoff.md');
+    expect(fs.existsSync(path.join(out, 'office-hours/sections/design-and-handoff.md'))).toBe(false);
+    expect(fs.existsSync(path.join(out, 'spec/sections/gate-and-file.md'))).toBe(false);
+    expect(fs.existsSync(path.join(out, 'learn/sections/taste.md'))).toBe(true);
+    expect(fs.readFileSync(path.join(out, 'learn/SKILL.md'), 'utf-8')).toContain(`${out}/learn/sections/taste.md`);
     const preamble = fs.readFileSync(path.join(out, 'office-hours/sections/preamble.md'), 'utf-8');
     expect(preamble).not.toContain('## Writing Style');
     expect(preamble).not.toContain('Model-Specific Behavioral Patch');
@@ -259,7 +257,7 @@ describe('gstack-modules render', () => {
     const out = path.join(tmp, 'codex-arm');
     await renderLoadout({ host: 'codex', selection: selectModules({ modules: spec }), outDir: out, model: 'gpt-6-astra' });
     const skill = fs.readFileSync(path.join(out, '.agents/skills/gstack-office-hours/SKILL.md'), 'utf-8');
-    expect(skill).not.toContain('Want a second opinion');
+    expect(skill).not.toContain('Garry Tan');
     expect(skill).toContain('> Not loaded in the adhoc loadout');
     expect(fs.existsSync(path.join(out, '.agents/skills/gstack-design-shotgun'))).toBe(false);
     expect(readLock(out).model).toBe('gpt-6-astra');
@@ -272,7 +270,6 @@ describe('gstack-modules render', () => {
     const unsafe = renderLoadout({ host: 'claude', selection: selectModules({ modules: 'full,-section:plan-design-review/review-sections' }), outDir: out });
     await expect(unsafe).rejects.toMatchObject({ code: 'MODULE_EXCLUSION_UNSAFE' });
     await expect(unsafe).rejects.toThrow('referenced by plan-design-review/sections/checklist.md');
-    await expect(renderLoadout({ host: 'claude', selection: selectModules({ modules: 'full,-skill:qa' }), outDir: out })).rejects.toThrow(/skill:qa: referenced by qa-only\//);
     expect(readLock(out)).toEqual(before);
     expect(fs.readdirSync(tmp).filter(n => n.includes('.stage-'))).toEqual([]);
   });
@@ -283,7 +280,7 @@ describe('gstack-modules render', () => {
     expect(readLock(out).loadout).toBe('adhoc');
     const lock = await renderLoadout({ host: 'claude', selection: selectModules({ modules: 'full,-skill:design-shotgun' }), outDir: out });
     expect(readLock(out).spec_sha256).toBe(lock.spec_sha256);
-    expect(fs.existsSync(path.join(out, 'office-hours/sections/second-opinion.md'))).toBe(true);
+    expect(fs.existsSync(path.join(out, 'office-hours/sections/design-and-handoff.md'))).toBe(true);
     const foreign = path.join(tmp, 'foreign');
     fs.mkdirSync(foreign);
     fs.writeFileSync(path.join(foreign, 'notes.txt'), 'mine');
@@ -362,11 +359,11 @@ describe('bin/gstack-modules', () => {
     const out = path.join(tmp, 'cli-bind');
     const result = run('render', '--host', 'claude', '--loadout', 'lite', '--bind-model', 'anthropic/claude-opus-5-5', '--full-root', '/opt/full', '--out-dir', out);
     expect(result.code).toBe(0);
-    expect(fs.readFileSync(path.join(out, 'qa/SKILL.md'), 'utf-8')).toContain(`--skill "qa" --model "claude" --loadout 'lite' --loadout-model 'claude-opus-5-5' --full-root '/opt/full'`);
+    expect(fs.readFileSync(path.join(out, 'ship/SKILL.md'), 'utf-8')).toContain(`--skill "ship" --model "claude" --loadout 'lite' --loadout-model 'claude-opus-5-5' --full-root '/opt/full'`);
     expect(JSON.parse(fs.readFileSync(path.join(out, LOCK_FILE), 'utf-8'))).toMatchObject({ loadout: 'lite', loadout_model: 'claude-opus-5-5', full_root: '/opt/full' });
     const fullOut = path.join(tmp, 'cli-bind-full');
     expect(run('render', '--host', 'claude', '--loadout', 'full', '--bind-model', 'claude-opus-5-5', '--full-root', '/opt/full', '--out-dir', fullOut).code).toBe(0);
-    expect(fs.readFileSync(path.join(fullOut, 'qa/SKILL.md'), 'utf-8')).toContain(`--skill "qa" --model "claude" --loadout 'full' --loadout-model 'claude-opus-5-5' --full-root '/opt/full'`);
+    expect(fs.readFileSync(path.join(fullOut, 'ship/SKILL.md'), 'utf-8')).toContain(`--skill "ship" --model "claude" --loadout 'full' --loadout-model 'claude-opus-5-5' --full-root '/opt/full'`);
     const refused = path.join(tmp, 'cli-bind-refused');
     for (const args of [['--loadout', 'lean', '--bind-model', 'claude-opus-5-5', '--full-root', '/opt/full'], ['--loadout', 'lite', '--bind-model', 'claude-opus-5-5'], ['--loadout', 'lite', '--bind-model', 'a$(id)', '--full-root', '/opt/full'], ['--loadout', 'lite', '--bind-model', 'claude-opus-5-5', '--full-root', 'rel']]) {
       expect(run('render', '--host', 'claude', ...args, '--out-dir', refused)).toMatchObject({ code: 2, stderr: expect.stringContaining('MODULE_SPEC_INVALID') });

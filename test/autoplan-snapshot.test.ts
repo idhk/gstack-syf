@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { checkImplementation, createSnapshot, prepareMethodology, extractImplementationPlan, isImmutableReadOnlyMode } from '../bin/gstack-autoplan-snapshot';
-import { generateAutoplanSnapshotTool } from '../scripts/resolvers/composition';
+import { runtimeRootPrelude } from '../scripts/resolvers/runtime-root';
+import { toShellPath } from '../scripts/resolvers/types';
 import { HOST_PATHS, type TemplateContext } from '../scripts/resolvers/types';
 import { ALL_HOST_CONFIGS } from '../hosts';
 import { E2E_TOUCHFILES } from './helpers/touchfiles';
@@ -167,7 +168,7 @@ describe('methodology preparation is a required snapshot input', () => {
       const skill = join(ROOT, `plan-${phase === 'dx' ? 'devex' : phase}-review`, 'SKILL.md');
       const method = prepareMethodology(phase, skill, f.restore);
       const lines = readFileSync(method.methodologyPath, 'utf8').split('\n');
-      expect(method.readRanges.length).toBeGreaterThan(1);
+      expect(method.readRanges.length).toBe(Math.ceil(method.lines / 600));
       let next = 1;
       const delivered: string[] = [];
       for (const range of method.readRanges) {
@@ -241,15 +242,15 @@ describe('methodology preparation is a required snapshot input', () => {
   test('source changes after preparation require a new bundle', () => {
     const f = fixture(); const installed = join(f.dir, 'installed'); mkdirSync(join(installed, 'sections'), { recursive: true });
     const entry = join(installed, 'SKILL.md'); const section = join(installed, 'sections/review-sections.md');
-    copyFileSync(join(ROOT, 'plan-ceo-review/SKILL.md'), entry);
-    copyFileSync(join(ROOT, 'plan-ceo-review/sections/review-sections.md'), section);
-    const method = prepareMethodology('ceo', entry, f.restore).methodologyPath;
+    copyFileSync(join(ROOT, 'plan-design-review/SKILL.md'), entry);
+    copyFileSync(join(ROOT, 'plan-design-review/sections/review-sections.md'), section);
+    const method = prepareMethodology('design', entry, f.restore).methodologyPath;
     writeFileSync(section, readFileSync(section, 'utf8') + '\nAdditional methodology.\n');
     const before = readdirSync(f.dir).sort();
-    expect(() => createSnapshot('ceo', f.active, f.restore, method)).toThrow('changed');
+    expect(() => createSnapshot('design', f.active, f.restore, method)).toThrow('changed');
     expect(readdirSync(f.dir).sort()).toEqual(before);
-    const fresh = prepareMethodology('ceo', entry, f.restore);
-    const result = createSnapshot('ceo', f.active, f.restore, fresh.methodologyPath);
+    const fresh = prepareMethodology('design', entry, f.restore);
+    const result = createSnapshot('design', f.active, f.restore, fresh.methodologyPath);
     expect(result.methodology.sha256).toBe(fresh.sha256);
     expect(readFileSync(method, 'utf8')).not.toContain('Additional methodology.');
   });
@@ -289,7 +290,7 @@ describe('methodology preparation is a required snapshot input', () => {
     const f = fixture();
     const runUmask077 = (...args: string[]) => spawnSync(
       'bash',
-      ['-c', 'umask 0077; exec "$@"', '_', process.execPath, '--no-env-file', '--config=/dev/null', TOOL, ...args],
+      ['-c', 'umask 0077; exec "$@"', '_', process.execPath, '--no-env-file', '--config=/dev/null', '--tsconfig-override=/dev/null', TOOL, ...args],
       { encoding: 'utf8', timeout: 15_000 },
     );
     for (const phase of ['ceo', 'design', 'dx', 'eng']) {
@@ -580,7 +581,7 @@ describe('installed snapshot helper in fresh shells', () => {
     copyFileSync(TOOL, join(runtime, 'bin/gstack-autoplan-snapshot.ts'));
     writeFileSync(join(runtime, 'lib/claude-bin.ts'), '// runtime identity');
     const ctx = { host: host.name, paths: HOST_PATHS[host.name], skillName: 'autoplan', tmplPath: '' } as TemplateContext;
-    const command = generateAutoplanSnapshotTool(ctx).replace(/^```bash\n/, '').replace(/\n```$/, '');
+    const command = [runtimeRootPrelude(ctx), `bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null -e 'console.log(require("fs").realpathSync(process.argv[1]))' "${toShellPath(ctx.paths.binDir)}/gstack-autoplan-snapshot.ts"`].join('\n');
     const env = { ...process.env, HOME: home, GSTACK_ROOT: runtime, GSTACK_BIN: '', CODEX_HOME: '' };
     const result = spawnSync('bash', ['-c', command], { cwd: f.dir, env, encoding: 'utf8', timeout: 10_000 });
     expect(result.status, result.stderr).toBe(0);
@@ -595,7 +596,7 @@ describe('installed snapshot helper in fresh shells', () => {
   });
 
   test('all affected live workflow selectors include the executable continuity contract', () => {
-    for (const name of ['autoplan-dual-voice', ...Object.keys(E2E_TOUCHFILES).filter(id => id.startsWith('carve-section-loading-'))]) {
+    for (const name of Object.keys(E2E_TOUCHFILES).filter(id => id.startsWith('carve-section-loading-'))) {
       expect(E2E_TOUCHFILES[name]).toContain('bin/gstack-autoplan-snapshot.ts');
     }
   });

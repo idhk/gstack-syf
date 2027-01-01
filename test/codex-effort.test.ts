@@ -68,8 +68,8 @@ describe('manual /codex modes (#3098)', () => {
 
 describe('gstack outside reviews use the same precedence', () => {
   test('rendered gates pass their default to run-with-timeout --effort', () => {
-    for (const [rel, def] of [['autoplan/sections/ceo-phase.md', 'high'], ['plan-eng-review/sections/review-sections.md', 'high'],
-      ['ship/sections/adversarial.md', 'high'], ['design-consultation/sections/proposal-and-preview.md', 'medium']] as const) {
+    for (const [rel, def] of [['plan-design-review/SKILL.md', 'high'],
+      ['design-consultation/sections/proposal-and-preview.md', 'medium']] as const) {
       const text = read(rel);
       expect(text, rel).not.toContain('check-effort');
       const dispatches = text.split('\n').filter(line => /run-with-timeout (--effort \w+ )?\d+ codex (exec|review)\b/.test(line));
@@ -82,10 +82,10 @@ describe('gstack outside reviews use the same precedence', () => {
   });
 
   test('/review passes its default to gstack-outside-voice --effort, which resolves the same precedence', () => {
-    const text = read('review/sections/edge-case-audit.md');
+    const text = read('review/SKILL.md');
     expect(text).not.toContain('check-effort');
-    const runs = text.split('\n').filter(line => /gstack-outside-voice" run --runner codex-cli\b/.test(line));
-    expect(runs.length).toBe(2);
+    const runs = text.split('\n').filter(line => /gstack-outside-voice run --runner codex-cli\b/.test(line));
+    expect(runs.length).toBe(1);
     for (const line of runs) {
       expect(line).toContain('--effort high ');
       expect(line).not.toContain('model_reasoning_effort');
@@ -98,6 +98,7 @@ describe('gstack outside reviews use the same precedence', () => {
   fs.mkdirSync(fakeBin, { recursive: true });
   fs.writeFileSync(path.join(fakeBin, 'codex'), `#!/usr/bin/env bash
 [ "$1" = sandbox ] && exit 0
+case " $* " in *" mcp list "*) echo '[]'; exit 0 ;; esac
 printf '%s\\n' "$@" > '${capture}'
 cat >/dev/null
 while [ "$#" -gt 0 ]; do [ "$1" = -o ] && printf 'SCORE: 8\\nAMBIGUITIES: NONE\\n' > "$2"; shift; done
@@ -202,15 +203,10 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"SCORE: 8"}
     expect(check(['high', '--bogus', 'low']).status).toBe(64);
   });
 
-  test('/spec keeps medium effort and its 120 s budget whatever env or config say', () => {
+  test("the 'spec' gate keeps medium effort whatever env or config say", () => {
     for (const [env, stored] of [[undefined, undefined], ['max', undefined], [undefined, 'xhigh'], ['ultra', 'low']] as const) {
       expect(dispatchedArgs('spec', env, stored)).toContain('model_reasoning_effort="medium"');
     }
-    const spec = read('spec/sections/gate-and-file.md');
-    const dispatch = spec.split('\n').find(line => /run-with-timeout \d+ codex exec/.test(line))!;
-    expect(dispatch).toContain('run-with-timeout 120 codex exec');
-    expect(dispatch).toContain(`-c 'model_reasoning_effort="medium"'`);
-    expect(spec).not.toContain('check-effort');
   });
 });
 

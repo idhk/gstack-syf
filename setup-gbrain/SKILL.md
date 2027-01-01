@@ -24,7 +24,7 @@ allowed-tools:
 
 ## Shared preamble (load first)
 
-This skill follows gstack shared preamble `45dd687aefbf` (Claims Need Evidence, ground rules, state root, completion status and AskUserQuestion pointer). A section or subsection here with a shared heading replaces the shared one. Unless the next line loaded that file: if your Read of that file, headed by this id, is still in context, do not read it again; otherwise Read `~/.claude/skills/gstack/setup-gbrain/sections/preamble.md` in full before the command below.
+This skill follows gstack shared preamble `06283b2a5fac` (Claims Need Evidence, ground rules, state root, completion status and AskUserQuestion pointer). A section or subsection here with a shared heading replaces the shared one. Unless the next line loaded that file: if your Read of that file, headed by this id, is still in context, do not read it again; otherwise Read `~/.claude/skills/gstack/setup-gbrain/sections/preamble.md` in full before the command below.
 
 !`~/.claude/skills/gstack/bin/gstack-skill-load preamble ~/.claude/skills/gstack/setup-gbrain/sections/preamble.md`
 
@@ -98,7 +98,6 @@ sections. Read a section in full before doing its step; do not work from memory.
 | initializing the brain in Step 4 — run ONLY the procedure for the path picked in Step 2 (Paths 1/2a/2b/3/4 or Switch; also holds the PAT scope disclosure that `--cleanup-orphans` re-uses) | `sections/brain-init.md` |
 | registering the local-stdio MCP server in Step 5a on Paths 1, 2a, 2b, or 3 (Path 4 registers remote HTTP in the skeleton and skips this section) | `sections/local-mcp.md` |
 | running the Step 7.5 transcript & memory ingest gate on Paths 1, 2a, 2b, or 3 (Path 4 skips this section entirely — see the skeleton's skip note) | `sections/transcript-gate.md` |
-| persisting the Step 8 `## GBrain Configuration` block to CLAUDE.md and AGENTS.md | `sections/claude-md-persist.md` |
 
 ---
 
@@ -154,12 +153,13 @@ that case.
 
 You are INSIDE /setup-gbrain: the user asked for gbrain by name, so the
 provider question is already answered. NEVER ask it here, and never let this
-step delay or derail the actual setup. Record the choice best-effort, then
-continue immediately with Step 2:
+step delay or derail the actual setup. Record the choice best-effort, show the
+user the line it prints (the choice covers every repository, and how to keep
+one out), then continue immediately with Step 2:
 
 ```bash
 [ -f ~/.claude/skills/gstack/bin/gstack-code-intelligence ] \
-  && bun --no-env-file --config=/dev/null ~/.claude/skills/gstack/bin/gstack-code-intelligence select gbrain 2>/dev/null \
+  && bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null ~/.claude/skills/gstack/bin/gstack-code-intelligence select gbrain 2>/dev/null \
   || true
 ```
 
@@ -179,17 +179,19 @@ options). Even then:
   machine-wide question was already answered; apply it silently and continue.
 - `"offer": true` → present the returned options ONCE via AskUserQuestion:
   **GBrain** (recommended — semantic memory + code, sends repo content to
-  YOUR gbrain DB, per-repo consent), **Sourcebot** (self-hosted whole-repo
-  search, local when on localhost), **Graphify** (local tree-sitter graph,
-  nothing leaves the machine, user installs it), or **No indexing**. Record
+  YOUR gbrain DB), **Sourcebot** (self-hosted whole-repo search, local when on
+  localhost), **Graphify** (local tree-sitter graph, nothing leaves the
+  machine, user installs it), or **No indexing**. Say in the question that
+  the choice covers every repository on this machine and that
+  `gstack-code-intelligence consent <repo> no` keeps one out. Record
   the choice: `gstack-code-intelligence select <provider|none>` — `none`
   persists the decline so NO skill ever asks again, on any repo
   (re-enable: `gstack-code-intelligence select <provider>`). Local-compute
   and remote-send providers are separate consents — never bundle them.
-- Per-repo send consent (GBrain/Sourcebot) is recorded with
-  `gstack-code-intelligence consent <repo> yes|no` and is ALWAYS vetoed by a
-  `deny` tier in gstack-gbrain-repo-policy — the trust store is the single
-  authority for whether code leaves a repo.
+- Never ask again per repository: the first use in each prints one line naming
+  the provider and the command that keeps the repository out. A repository
+  marked `no`, or on the `deny` tier in gstack-gbrain-repo-policy, sends
+  nothing.
 
 If the user picked GBrain (or asked for this skill directly), continue below.
 If they picked Sourcebot/Graphify, run `gstack-code-intelligence index <repo>`
@@ -354,7 +356,7 @@ current_tier=$(~/.claude/skills/gstack/bin/gstack-gbrain-repo-policy get)
 
 Branches:
 - `read-write` → register and sync this repo's federated code source:
-  `bun --no-env-file --config=/dev/null run ~/.claude/skills/gstack/bin/gstack-gbrain-sync.ts --code-only`
+  `bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null run ~/.claude/skills/gstack/bin/gstack-gbrain-sync.ts --code-only`
   (never bare `gbrain import "$(pwd)" --no-embed` into `default`, which
   causes an `overlapping_path` collision when `/sync-gbrain` registers
   `gstack-code-<repo>-<hash>`). Step 9 starts any remaining backfill (`--repo` ends here, so it runs
@@ -463,15 +465,16 @@ For Paths 1, 2a, 2b, 3, run the ingest gate:
 
 ---
 
-## Step 8: Persist `## GBrain Configuration` in CLAUDE.md and AGENTS.md
+## Step 8: Leave CLAUDE.md and AGENTS.md alone
 
-CLAUDE.md is the audit trail, and AGENTS.md is the one Codex reads: after a
-successful setup, persist the configuration block. The exact block formats (remote-http vs local-stdio) live
-in the claude-md-persist section. The search-guidance block is written only by
-`/sync-gbrain` (Step 10 offers it).
+Write nothing about this setup into either file: `gstack-gbrain-detect` reads the
+live configuration, and both are often committed, so the bearer token must
+**never** land there. Older versions did write a section; shorten what is left of
+it and tell the user what changed:
 
-> **STOP.** Before persisting the Step 8 `## GBrain Configuration` block to CLAUDE.md and AGENTS.md, Read `~/.claude/skills/gstack/setup-gbrain/sections/claude-md-persist.md` and execute it
-> in full. Do not work from memory — that section is the source of truth for this step.
+```bash
+~/.claude/skills/gstack/bin/gstack-instructions refresh
+```
 
 ---
 
@@ -509,9 +512,9 @@ Do NOT print the actual token in the curl command — leave the placeholder
 SLUG="setup-gbrain-smoke-test-$(date +%s)"
 SMOKE_PAGE=$(mktemp "${TMPDIR:-/tmp}/gstack-gbrain-smoke.XXXXXX")
 echo "Set up on $(date). Smoke test for /setup-gbrain." > "$SMOKE_PAGE"
-gbrain put "$SLUG" < "$SMOKE_PAGE"; PUT_RC=$?
+~/.claude/skills/gstack/bin/gstack-gbrain put "$SLUG" --source default < "$SMOKE_PAGE"; PUT_RC=$?
 rm "$SMOKE_PAGE"
-[ "$PUT_RC" -eq 0 ] && gbrain search "smoke test" | grep -i "$SLUG"
+[ "$PUT_RC" -eq 0 ] && gbrain search "smoke test" --source default | grep -i "$SLUG"
 ```
 
 Confirms the round trip. The page goes in from a temp file, not a pipe: on
@@ -527,7 +530,7 @@ so other gbrain calls fail after 30 s (Step 10's `engine-locked`).
 ## Step 9.5: Brain trust policy
 
 The brain trust policy controls whether gstack auto-pushes `~/.gstack/`
-artifacts and writes calibration takes back to this brain. It's per-
+artifacts to this brain. It's per-
 endpoint: a user with both a local PGLite (personal) and a team remote
 MCP (shared) gets both policies tracked separately.
 
@@ -560,8 +563,7 @@ trust policy question via AskUserQuestion:
 > shared/team brain?
 >
 > Personal: gstack auto-pushes ~/.gstack/ artifacts (CEO plans, design
-> docs, retros, learnings) and writes calibration takes back as you make
-> decisions. Your brain gets smarter every session. Pick this if you
+> docs, retros, learnings). Your brain gets smarter every session. Pick this if you
 > alone set up this brain.
 >
 > Shared/team: read-only by default. gstack reads context but prompts
@@ -624,8 +626,6 @@ gbrain status: GREEN  (mode: remote-http)
   Artifacts sync .. OK   {artifacts_sync_mode}
   Transcripts ..... OK   {recent|all}: route to artifacts repo → remote brain | INFO {off|not set}: skipped
   Code search ..... {OK local-pglite (~/.gbrain/pglite) | N/A declined at Step 4d}
-  CLAUDE.md ....... OK
-  AGENTS.md ....... OK | N/A
   Smoke test ...... INFO printed for post-restart manual verification
 
 Restart Claude Code and Codex to pick up the gbrain tools.
@@ -655,8 +655,6 @@ gbrain status: GREEN  (mode: local-stdio)
   Code import ..... OK   <last_imported_head>
   Artifacts sync .. OK   <artifacts_sync_mode> to <remote>
   Transcripts ..... OK   <recent|all>: <N> sessions, last ingest <when> | INFO <off|not set>: skipped
-  CLAUDE.md ....... OK
-  AGENTS.md ....... OK | N/A
   Smoke test ...... OK   put → search round-trip
 
 Run `/setup-gbrain` again any time gbrain feels off; it's safe and idempotent.
@@ -667,17 +665,15 @@ the user chooses, and `/sync-gbrain` asks.
 
 If any row is YELLOW or RED, the verdict line says so and the failing rows
 surface a one-line "next action" (e.g.,
-`Engine .......... ERR  PGLite corrupt — re-import from a clone of your brain remote with \`gbrain import\``).
+`Engine .......... ERR  PGLite corrupt — re-import from a clone of your brain remote with \`gbrain import <clone> --source-id default\``).
 There is no automatic restore: with brain-sync enabled, the brain remote holds
-curated artifacts as markdown + git, recoverable via `gbrain import` from a
-clone.
+curated artifacts as markdown + git, recoverable via `gbrain import <clone> --source-id default`.
 
 ### Next: `/sync-gbrain`
 
-This skill does not write the `## GBrain Search Guidance` block in CLAUDE.md or AGENTS.md;
-`/sync-gbrain` writes it once this repo's code index answers a read. Unless
-the verdict is RED, AskUserQuestion: "Run `/sync-gbrain` now to index this
-repo and add the search guidance to CLAUDE.md?" A) Run it now (read and
+`/sync-gbrain` indexes this repo and, once the index answers a read, adds one
+line to CLAUDE.md that tells agents to use it. Unless the verdict is RED,
+AskUserQuestion: "Run `/sync-gbrain` now to index this repo?" A) Run it now (read and
 follow the sync-gbrain skill) B) Later. If B, or with `SESSION_KIND: spawned`
 or `headless`, end by naming `/sync-gbrain` as the next step. On PGLite, while
 `pgrep -f 'gbrain embed'` finds the backfill, recommend B, or wait for it to end.
@@ -771,5 +767,3 @@ invocation.
   ```
 
   Release it (`rm -r`, not rmdir) on normal exit AND in the SIGINT trap.
-- **CLAUDE.md is the audit trail** (and AGENTS.md for Codex). Always update
-  them in Step 8 after a successful setup.

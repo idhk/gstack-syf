@@ -5,9 +5,10 @@
  * Outputs the absolute path to the browse binary on stdout, or exits 1 if not found.
  */
 
-import { accessSync, constants, readFileSync } from 'fs';
+import { accessSync, constants, existsSync, readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { homedir } from 'os';
+import { resolveStateRoot } from '../../lib/state-root';
 
 // ─── Binary Discovery ───────────────────────────────────────────
 
@@ -54,13 +55,31 @@ function findExecutable(base: string): string | null {
   return null;
 }
 
+/** Setup's list of installs (bin/gstack-install-registry.sh) names one for all projects, whichever host it is for. */
+function hasGlobalInstall(): boolean {
+  try {
+    return readFileSync(join(resolveStateRoot(), 'installs.tsv'), 'utf8').split('\n')
+      .some(row => !row.startsWith('#') && row.split('\t')[1] === 'global');
+  } catch {
+    return false;
+  }
+}
+
 export function locateBinary(): string | null {
   const root = getGitRoot();
   const home = homedir();
   const markers = ['.codex', '.agents', '.claude'];
 
-  // Workspace-local takes priority (for development)
-  if (root) {
+  // The user's own install wins; a repository's copy runs only without one. An
+  // install that lacks the binary needs a rebuild, not another copy.
+  for (const m of markers) {
+    const global = join(home, m, 'skills', 'gstack', 'browse', 'dist', 'browse');
+    const found = findExecutable(global);
+    if (found) return found;
+  }
+
+  const ownInstall = markers.some(m => existsSync(join(home, m, 'skills', 'gstack'))) || hasGlobalInstall();
+  if (root && !ownInstall) {
     for (const m of markers) {
       const local = join(root, m, 'skills', 'gstack', 'browse', 'dist', 'browse');
       const found = findExecutable(local);
@@ -76,13 +95,6 @@ export function locateBinary(): string | null {
     const sourceCheckout = join(root, 'browse', 'dist', 'browse');
     const sourceFound = findExecutable(sourceCheckout);
     if (sourceFound) return sourceFound;
-  }
-
-  // Global fallback
-  for (const m of markers) {
-    const global = join(home, m, 'skills', 'gstack', 'browse', 'dist', 'browse');
-    const found = findExecutable(global);
-    if (found) return found;
   }
 
   return null;

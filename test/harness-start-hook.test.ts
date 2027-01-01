@@ -88,9 +88,9 @@ describe('start hook: the note and the plugin files', () => {
   test('the note fits its budget and names the helper every rendered preamble runs', () => {
     expect(START_NOTE.length).toBeLessThanOrEqual(START_NOTE_MAX);
     expect(START_NOTE).toContain('gstack-skill-start');
-    const review = fs.readFileSync(path.join(ROOT, 'review', 'SKILL.md'), 'utf8');
-    expect(review).toContain('## Preamble');
-    expect(review).toMatch(/bin\/gstack-skill-start --skill "review"/);
+    const ship = fs.readFileSync(path.join(ROOT, 'ship', 'SKILL.md'), 'utf8');
+    expect(ship).toContain('## Preamble');
+    expect(ship).toMatch(/bin\/gstack-skill-start --skill "ship"/);
   });
 
   test('plugin code is fixed text: no install path in it, and it reads note.txt from its own folder', () => {
@@ -317,7 +317,7 @@ describe('start hook: OpenClaw lifecycle (fake CLI)', () => {
 
     const s = rig('openclaw');
     fs.writeFileSync(path.join(s.profile, 'fake-fail'), '');
-    const cli = spawnSync(process.execPath, ['--no-env-file', '--config=/dev/null', path.join(ROOT, 'bin', 'gstack-harness'), 'register', 'openclaw', '--start-hook'],
+    const cli = spawnSync(process.execPath, ['--no-env-file', '--config=/dev/null', '--tsconfig-override=/dev/null', path.join(ROOT, 'bin', 'gstack-harness'), 'register', 'openclaw', '--start-hook'],
       { env: { ...s.env, PATH: s.env.PATH + path.delimiter + path.dirname(process.execPath), HOME: path.join(s.d, 'home'), GSTACK_STATE_ROOT: path.join(s.d, 'state') }, encoding: 'utf8', timeout: 240_000 });
     expect(cli.status, cli.stderr).toBe(4);
     expect(cli.stdout).toContain('start hook: written');
@@ -329,7 +329,7 @@ describe('start hook: OpenClaw lifecycle (fake CLI)', () => {
   test('a run killed during activation leaves the hook marked not active, so the next plain register activates it', () => {
     const r = rig('openclaw');
     fs.writeFileSync(path.join(r.profile, 'fake-kill'), '');
-    const cli = spawnSync(process.execPath, ['--no-env-file', '--config=/dev/null', path.join(ROOT, 'bin', 'gstack-harness'), 'register', 'openclaw'],
+    const cli = spawnSync(process.execPath, ['--no-env-file', '--config=/dev/null', '--tsconfig-override=/dev/null', path.join(ROOT, 'bin', 'gstack-harness'), 'register', 'openclaw'],
       { env: { ...r.env, GSTACK_HARNESS_START_HOOK: '1', PATH: r.env.PATH + path.delimiter + path.dirname(process.execPath), HOME: path.join(r.d, 'home'), GSTACK_STATE_ROOT: path.join(r.d, 'state') }, encoding: 'utf8', timeout: 240_000 });
     expect(cli.signal, cli.stderr).toBe('SIGKILL');
     const dir = path.join(r.d, 'state', 'harness');
@@ -357,7 +357,7 @@ describe('start hook: OpenClaw lifecycle (fake CLI)', () => {
     const r = rig('openclaw');
     expect(register(r.o({ startHook: true })).hook?.state).toBe('active');
     fs.writeFileSync(path.join(r.profile, 'fake-kill'), '');
-    const cli = spawnSync(process.execPath, ['--no-env-file', '--config=/dev/null', path.join(ROOT, 'bin', 'gstack-harness'), 'register', 'openclaw', '--start-hook'],
+    const cli = spawnSync(process.execPath, ['--no-env-file', '--config=/dev/null', '--tsconfig-override=/dev/null', path.join(ROOT, 'bin', 'gstack-harness'), 'register', 'openclaw', '--start-hook'],
       { env: { ...r.env, PATH: r.env.PATH + path.delimiter + path.dirname(process.execPath), HOME: path.join(r.d, 'home'), GSTACK_STATE_ROOT: path.join(r.d, 'state') }, encoding: 'utf8', timeout: 240_000 });
     expect(cli.signal, cli.stderr).toBe('SIGKILL');
     const dir = path.join(r.d, 'state', 'harness');

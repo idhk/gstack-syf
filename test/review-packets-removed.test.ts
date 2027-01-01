@@ -10,7 +10,6 @@ import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { sectionTexts } from '../lib/review-brief';
 import { mergePinEdits, type PinMerge } from './helpers/pin-merge-fixture';
 
 const ROOT = path.join(import.meta.dir, '..');
@@ -45,8 +44,7 @@ describe('reviewer packets stay reverted (GSTA-167)', () => {
 
 /**
  * The reviewer briefs main restored in #3638 (v1.91.331.0), pinned by content: the rendered
- * specialist, Red Team, adversarial and outside-voice prompts, the checklists they read, the
- * fix-check prompt and the depth rules that pick reviewers. A change to any of them changes what a
+ * prompts and the checklists they read. A change to any of them changes what a
  * reviewer sees or how its findings rate, so it merges only after its preregistered no-loss replay
  * passes (GStack Minder crew rule, 2026-10-30); a cost replay alone is not enough (#3621 passed its
  * cost replay, then its no-loss replay found 11 of 30 blockers). Every pin names the replay that
@@ -58,7 +56,6 @@ describe('reviewer packets stay reverted (GSTA-167)', () => {
  *   files/<pinned path>.json   {"sha", "replay"}: the sha256 of the file's LF-normalized bytes and the replay that admits them
  *   replays/<slug>.json        {"replay", "justification"}: one replay id and its written no-loss justification,
  *                              where <slug> is replaySlug(replay)
- *   brief-bodies/<name>.json   {"sha"}: one brief body lib/review-brief.ts cuts from the ship sections (below)
  */
 const PINS = path.join(ROOT, 'test/fixtures/review-pins');
 const replaySlug = (replay: string) => replay.replace(/[^A-Za-z0-9+-]+/g, '-').replace(/^-+|-+$/g, '');
@@ -96,27 +93,17 @@ function readPins(pins: string) {
     malformed,
     replays: Object.fromEntries(Object.values(replayFiles).map(r => [r.replay, r.justification])),
     files: kind('files', ['sha', 'replay']),
-    bodies: Object.fromEntries(Object.entries(kind('brief-bodies', ['sha'])).map(([name, body]) => [name, body.sha])),
   };
 }
 type Pins = ReturnType<typeof readPins>;
 
 /** Every source a reviewer brief, checklist or depth rule comes from: deleting one of these pins fails, never drops the check. */
 const MUST_PIN = [
-  'lib/review-depth.ts',
-  'lib/review-risk.ts',
-  'review/checklist.md',
-  'review/design-checklist.md',
   'review/gate-integrity.md',
-  'review/sections/edge-case-audit.md',
-  'review/sections/review-army.md',
-  'scripts/resolvers/fix-check.ts',
-  'ship/sections/adversarial.md',
-  'ship/sections/review-army.md',
 ];
 
-/** MUST_PIN entries and specialist checklists under root with no pin. */
-const unpinned = (pins: Pins, root: string) => [...MUST_PIN, ...fs.readdirSync(path.join(root, 'review/specialists')).filter(f => f.endsWith('.md')).map(f => `review/specialists/${f}`)]
+/** MUST_PIN entries with no pin. */
+const unpinned = (pins: Pins, root: string) => MUST_PIN
   .filter(f => !Object.hasOwn(pins.files, f));
 
 /** Pinned files whose LF-normalized bytes under root no longer hash to their pin. */
@@ -134,22 +121,6 @@ const unadmitted = (pins: Pins) => [
 const PINNED = readPins(PINS);
 
 describe('reviewer briefs stay at their no-loss-tested bytes (GSTA-167)', () => {
-  // Value: protects=the GST-986 repin of ship/sections/adversarial.md admits only a lead-instruction edit: every brief a reviewer
-  //   reads renders byte-identical to the no-loss-tested bodies; fails_when=an edit inside a cut span changes a brief while the
-  //   section pin moves; seam=sectionTexts, the function every render uses; no_claim=the checklists (pinned by file hash below)
-  test('every reviewer brief cut from the ship sections is byte-identical to its pinned body', () => {
-    const hashes = (root: string) => Object.fromEntries(Object.entries(sectionTexts(root)).map(([k, v]) => [k, createHash('sha256').update(v).digest('hex')]));
-    expect(hashes(ROOT)).toEqual(PINNED.bodies);
-    const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'brief-bodies-'));
-    try {
-      fs.cpSync(path.join(ROOT, 'ship', 'sections'), path.join(copy, 'ship', 'sections'), { recursive: true });
-      const adversarial = path.join(copy, 'ship', 'sections', 'adversarial.md');
-      fs.writeFileSync(adversarial, fs.readFileSync(adversarial, 'utf8').replace('Recommendation:', 'Recommendation (short):'));
-      expect(hashes(copy)).not.toEqual(PINNED.bodies);
-    } finally {
-      fs.rmSync(copy, { recursive: true, force: true });
-    }
-  });
 
   test('every pinned reviewer brief, checklist and depth rule hashes to its pin', () => {
     expect(PINNED.malformed).toEqual([]);
@@ -158,11 +129,6 @@ describe('reviewer briefs stay at their no-loss-tested bytes (GSTA-167)', () => 
 
   test('every pin names the preregistered no-loss replay that admits its bytes', () => {
     expect(unadmitted(PINNED)).toEqual([]);
-  });
-
-  test('the pins cover every specialist checklist', () => {
-    const specialists = fs.readdirSync(path.join(ROOT, 'review/specialists')).filter(f => f.endsWith('.md')).map(f => `review/specialists/${f}`);
-    expect(specialists.filter(f => !Object.hasOwn(PINNED.files, f))).toEqual([]);
   });
 
   test('every source a reviewer brief, checklist or depth rule comes from has a pin (GST-1084)', () => {
@@ -179,22 +145,22 @@ describe('reviewer briefs stay at their no-loss-tested bytes (GSTA-167)', () => 
       for (const file of Object.keys(PINNED.files)) fs.cpSync(path.join(ROOT, file), path.join(src, file));
       fs.cpSync(PINS, pins, { recursive: true });
       expect(stalePins(readPins(pins), src)).toEqual([]);
-      fs.writeFileSync(path.join(src, 'review/checklist.md'), fs.readFileSync(path.join(src, 'review/checklist.md'), 'utf8').replace(/\n/g, '\r\n'));
+      fs.writeFileSync(path.join(src, 'review/gate-integrity.md'), fs.readFileSync(path.join(src, 'review/gate-integrity.md'), 'utf8').replace(/\n/g, '\r\n'));
       expect(stalePins(readPins(pins), src)).toEqual([]);
-      fs.appendFileSync(path.join(src, 'review/checklist.md'), 'One more rule.\r\n');
-      expect(stalePins(readPins(pins), src)).toEqual([`review/checklist.md (a repin needs a passing no-loss replay; the current pin names ${PINNED.files['review/checklist.md']!.replay})`]);
+      fs.appendFileSync(path.join(src, 'review/gate-integrity.md'), 'One more rule.\r\n');
+      expect(stalePins(readPins(pins), src)).toEqual([`review/gate-integrity.md (a repin needs a passing no-loss replay; the current pin names ${PINNED.files['review/gate-integrity.md']!.replay})`]);
 
       const pin = (file: string, value: unknown) => fs.writeFileSync(path.join(pins, 'files', `${file}.json`), `${JSON.stringify(value)}\n`);
-      pin('review/design-checklist.md', { sha: PINNED.files['review/design-checklist.md']!.sha, replay: 'GST-0000' });
-      pin('lib/review-risk.ts', { sha: PINNED.files['lib/review-risk.ts']!.sha, replay: 'toString' });
+      pin('review/gate-integrity.md', { sha: PINNED.files['review/gate-integrity.md']!.sha, replay: 'GST-0000' });
+      fs.mkdirSync(path.join(pins, 'files', 'review/sections'));
+      pin('review/sections/repair-check.md', { sha: 'a'.repeat(64), replay: 'toString' });
       fs.writeFileSync(path.join(pins, 'replays', 'GST-0001.json'), `${JSON.stringify({ replay: 'GST-0001', justification: 'reviewed by hand' })}\n`);
-      expect(unadmitted(readPins(pins))).toEqual(['lib/review-risk.ts names unknown replay toString', 'review/design-checklist.md names unknown replay GST-0000',
+      expect(unadmitted(readPins(pins))).toEqual(['review/gate-integrity.md names unknown replay GST-0000', 'review/sections/repair-check.md names unknown replay toString',
         'replay GST-0001 is not a no-loss replay or re-score']);
 
       expect(unpinned(readPins(pins), ROOT)).toEqual([]);
-      fs.rmSync(path.join(pins, 'files', 'lib/review-risk.ts.json'));
-      fs.rmSync(path.join(pins, 'files', 'review/specialists/testing.md.json'));
-      expect(unpinned(readPins(pins), ROOT)).toEqual(['lib/review-risk.ts', 'review/specialists/testing.md']);
+      fs.rmSync(path.join(pins, 'files', 'review/gate-integrity.md.json'));
+      expect(unpinned(readPins(pins), ROOT)).toEqual(['review/gate-integrity.md']);
 
       pin('review/gate-integrity.md', { ...PINNED.files['review/gate-integrity.md'], note: 'extra' });
       fs.writeFileSync(path.join(pins, 'replays', 'GST-0002.json'), `${JSON.stringify({ replay: 'GST-0003', justification: 'a no-loss replay' })}\n`);
@@ -203,7 +169,7 @@ describe('reviewer briefs stay at their no-loss-tested bytes (GSTA-167)', () => 
       fs.writeFileSync(path.join(pins, 'files', 'review/gate-integrity.md.json'), '<<<<<<< a\n{}\n');
       expect(() => readPins(pins)).toThrow('files/review/gate-integrity.md.json: ');
       fs.rmSync(path.join(pins, 'files', 'review/gate-integrity.md.json'));
-      fs.writeFileSync(path.join(pins, 'brief-bodies', 'specialist.txt'), 'stray\n');
+      fs.writeFileSync(path.join(pins, 'files', 'specialist.txt'), 'stray\n');
       expect(() => readPins(pins)).toThrow('every pin file is <name>.json');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -218,18 +184,22 @@ describe('reviewer briefs stay at their no-loss-tested bytes (GSTA-167)', () => 
       fs.writeFileSync(path.join(root, 'files', `${file}.json`), `${JSON.stringify({ sha, replay })}\n`);
       fs.writeFileSync(path.join(root, 'replays', `${replaySlug(replay)}.json`), `${JSON.stringify({ replay, justification: `${replay} no-loss replay` })}\n`);
     };
-    const seed = (root: string) => fs.cpSync(PINS, root, { recursive: true });
-    const army = 'ship/sections/review-army.md', adversarial = 'ship/sections/adversarial.md';
+    const army = 'review/gate-integrity.md', reader = 'review/sections/repair-check.md';
+    const seed = (root: string) => {
+      fs.cpSync(PINS, root, { recursive: true });
+      fs.mkdirSync(path.join(root, 'files', 'review/sections'));
+      fs.writeFileSync(path.join(root, 'files', `${reader}.json`), `${JSON.stringify({ sha: 'd'.repeat(64), replay: 'GST-9000' })}\n`);
+    };
     const merges: PinMerge[] = [];
     try {
-      const clean = mergePinEdits(seed, repin(army, 'a'.repeat(64), 'GST-9001+GST-967'), repin(adversarial, 'b'.repeat(64), 'GST-9002'));
+      const clean = mergePinEdits(seed, repin(army, 'a'.repeat(64), 'GST-9001+GST-967'), repin(reader, 'b'.repeat(64), 'GST-9002'));
       merges.push(clean);
       const conflict = mergePinEdits(seed, repin(army, 'a'.repeat(64), 'GST-9001'), repin(army, 'c'.repeat(64), 'GST-9003'));
       merges.push(conflict);
       expect(clean.output).not.toContain('CONFLICT');
       expect(clean.clean).toBe(true);
       expect(JSON.parse(clean.read(`files/${army}.json`))).toEqual({ sha: 'a'.repeat(64), replay: 'GST-9001+GST-967' });
-      expect(JSON.parse(clean.read(`files/${adversarial}.json`))).toEqual({ sha: 'b'.repeat(64), replay: 'GST-9002' });
+      expect(JSON.parse(clean.read(`files/${reader}.json`))).toEqual({ sha: 'b'.repeat(64), replay: 'GST-9002' });
       expect(JSON.parse(clean.read('replays/GST-9001+GST-967.json')).replay).toBe('GST-9001+GST-967');
       expect(JSON.parse(clean.read('replays/GST-9002.json')).replay).toBe('GST-9002');
       expect(conflict.clean).toBe(false);

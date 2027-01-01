@@ -13,8 +13,8 @@ This doc serves two audiences:
 
 | Host + detection state | What renders in the planning-skill SKILL.md |
 |---|---|
-| Any host + `gstack-config gbrain-refresh` reports `gbrain_local_status: "ok"` | Compressed brain-aware blocks render. Agent reads this doc on-demand when it actually saves. ~250 token overhead per planning skill. |
-| Any host + gbrain not detected | Blocks suppressed at gen-time. Zero token overhead. Calibration takes still render (separate resolver, host-agnostic). |
+| Any host + `gstack-config gbrain-refresh` reports `gbrain_local_status: "ok"` (`./setup` runs it, and so does the next skill after gbrain is installed or removed) | Compressed brain-aware blocks render. Agent reads this doc on-demand when it actually saves. ~250 token overhead per planning skill. |
+| Any host + gbrain not detected | Blocks suppressed at gen-time. Zero token overhead. |
 | GBrain or Hermes host | Blocks always render regardless of detection — these hosts ship gbrain integration as a first-class concern. |
 
 `.gbrain-source` selects the source for **reads and writes** made from that
@@ -39,11 +39,13 @@ Before starting, search the brain for relevant context:
    names, file paths, technical terms — NOT verbs or adjectives.
    Example: for "the login page is broken after deploy", search for
    `login broken deploy`.
-2. **Search**: `gbrain search "<keyword1 keyword2>"`. Returns lines like
+2. **Search**: `gbrain search "<keyword1 keyword2>" --source __all__`.
+   (`--source __all__` prevents a repo's `.gbrain-source` pin from hiding memory
+   sources.) Returns lines like
    `[slug] Title (score: 0.85) - first line of content...`.
 3. **If few results** (under 3): broaden to the single most specific
    keyword and search again. If still few, proceed without brain context.
-4. **Read top 3 results**: `gbrain get "<slug>"` for each. Stop
+4. **Read top 3 results**: `gbrain get "<slug>" --source __all__` for each. Stop
    after 3 — diminishing returns past that.
 5. **Use the context** to inform your analysis. Cite specific slugs in
    your output when a brain page changed your thinking.
@@ -56,10 +58,14 @@ not retry inline — the user can re-run the skill later.
 
 After completing the skill, save the output. The compact resolver block
 already shows the slug prefix + title + tag for your specific skill (e.g.
-`gbrain put "ceo-plans/<feature-slug>" ...`). The page is free text, so it
+`gstack-gbrain put "ceo-plans/<feature-slug>" ...`). The page is free text, so it
 never goes into a shell command, heredoc or quoted argument: create a private
 file at the repo root, write the page into it with your file-write tool, and
-let `gbrain put` read it on stdin.
+let `gstack-gbrain put` read it on stdin.
+
+`gstack-gbrain` is the one way to save a page: it checks the page and hands it
+to `gbrain put`. Don't call `gbrain put` or the `put_page` tool yourself. Use
+the path your skill page shows; it is written here as Claude Code has it.
 
 ```bash
 mkdir -p .gstack/tmp && mktemp .gstack/tmp/page.XXXXXX
@@ -78,21 +84,26 @@ tags: [<tag>, <feature-slug>]
 Then save it, substituting the printed path for `<page-file>`:
 
 ```bash
-gbrain put "<slug-prefix>/<feature-slug>" < "<page-file>" && rm -f "<page-file>"
+~/.claude/skills/gstack/bin/gstack-gbrain put "<slug-prefix>/<feature-slug>" --source default < "<page-file>" && rm -f "<page-file>"
 ```
+
+`--source default` keeps skill output in the federated memory source rather than
+a repository's `.gbrain-source` code corpus (and never dirties the managed
+artifacts worktree).
 
 If the file write fails or is refused, do not save: report the cause and keep
 the output for the user.
 
-Read the page back from the **same working directory and account** before
-reporting it as saved:
+Read the page back from the **same source and account** before reporting it as
+saved:
 
 ```bash
-gbrain get "<slug-prefix>/<feature-slug>"
+gbrain get "<slug-prefix>/<feature-slug>" --source default
 ```
 
 Confirm that the returned page contains the intended title and substantive
-output. If the read fails or returns another page, report the save as
+output. A line that reads `[left out by gstack: this line may hold a password
+or key]` was left out on purpose; don't put it back. If the read fails or returns another page, report the save as
 unverified and retain the output for retry; do not claim a durable result.
 The same rule applies to entity stubs.
 
@@ -115,12 +126,12 @@ mentioned in the output. For each one:
 
 ```bash
 # Check if a page exists first
-gbrain search "<entity name>"
+gbrain search "<entity name>" --source __all__
 
 # If no match, create a stub from a private file you write with your
 # file-write tool (same pattern as the page above)
 mktemp .gstack/tmp/entity.XXXXXX
-gbrain put "entities/<entity-slug>" < "<entity-file>" && rm -f "<entity-file>"
+~/.claude/skills/gstack/bin/gstack-gbrain put "entities/<entity-slug>" --source default < "<entity-file>" && rm -f "<entity-file>"
 ```
 
 The stub file holds:
@@ -146,11 +157,17 @@ companies/teams.
 - **Throttle**: exit code 1 with stderr containing `throttle`, `rate
   limit`, `capacity`, or `busy`. Defer the save and move on — the brain
   is busy; the content isn't lost, just not persisted this run.
+- **Exit 2 or 3 from `gstack-gbrain`**: nothing was sent; it says why. Fix
+  the slug if it names the slug, else report it and keep the output.
+- **`revision_required`**: the page is already in the brain. Read it with
+  `gbrain get "<slug>" --source default --include-content`. If it is an earlier
+  version of the page you are saving, run the same `gstack-gbrain put` again
+  with `--expected-revision <revision>`; else save under another slug.
 - **Any other non-zero exit**: treat as transient failure. Do not retry
   inline — the user can re-run the skill or run
   `gstack-config gbrain-refresh` if they suspect gbrain itself is
   misconfigured.
-- **`gbrain: command not found`**: gbrain isn't on PATH. The compact
+- **Exit 127, `gbrain is not on PATH`**: nothing was saved. The compact
   resolver block told you to skip — you shouldn't reach this code. If
   you somehow did, silently skip and continue.
 
@@ -195,16 +212,16 @@ real planning-skill run (debugging a specific page that the agent
 should have saved):
 
 ```bash
-gbrain get "<prefix>/<slug>"           # expect markdown + frontmatter
-gbrain search "<slug fragment>"        # expect slug in top results
-gbrain sources list                    # confirm gstack-artifacts-<user> source
-gbrain get "entities/<person>"         # expect stub per named person
+gbrain get "<prefix>/<slug>" --source default     # expect markdown + frontmatter
+gbrain search "<slug fragment>" --source default  # expect slug in top results
+gbrain sources list                               # confirm gstack-artifacts-<user> source
+gbrain get "entities/<person>" --source default   # expect stub per named person
 ```
 
 ## Remote / Supabase / thin-client-MCP routing
 
-The resolver emits a single CLI shape — `gbrain put "<slug>" < "<page-file>"`,
-the page on stdin — that works against every engine gbrain supports. The CLI
+The resolver emits a single CLI shape — `gstack-gbrain put "<slug>" --source default < "<page-file>"`,
+the page on stdin, which runs `gbrain put` — that works against every engine gbrain supports. The CLI
 internally routes to local PGLite, remote Supabase, or a remote MCP
 endpoint depending on the user's `~/.gbrain/config.json`. **gstack
 doesn't test that routing**: the storage layer is gbrain's contract to
@@ -226,18 +243,11 @@ If you're on Supabase or thin-client MCP and writes aren't landing:
 
 ## What's NOT verified by automation
 
-- **Calibration takes (`takes_add`)**: today these fall back to
-  fence-block writes inside a `gbrain put` because
-  `BRAIN_CALIBRATION_WRITEBACK` is FALSE pending gbrain v0.42+ shipping
-  the `takes_add` MCP op. When the flag flips, re-run the probe in this
-  doc against `/office-hours` and confirm `gbrain takes_list` surfaces a
-  `kind=bet` entry with the expected weight (0.9 for office-hours, per
-  `scripts/brain-cache-spec.ts:151-157`).
 - **Per-skill E2E for the other 4 planning skills**: only `/office-hours`
   has fake-CLI E2E coverage (`test/skill-e2e-office-hours-brain-writeback.test.ts`).
   The resolver unit test (`test/resolvers-gbrain-save-results.test.ts`)
   covers wiring for all 5. Per-skill E2E expansion is tracked in TODOS.md.
-- **`.gbrain-source` write semantics**: gstack treats the documented
-  reads-only contract as load-bearing, but doesn't independently verify
-  that gbrain CLI never re-routes writes based on the pin. If you find a
-  case where it does, that's a gbrain bug to file upstream.
+- **`.gbrain-source` write semantics**: gstack passes `--source default`
+  on skill `gstack-gbrain put` writes and `--source __all__` on skill recall so a
+  repo's `.gbrain-source` pin does not divert skill memory into the code
+  source or hide federated memory pages during recall.

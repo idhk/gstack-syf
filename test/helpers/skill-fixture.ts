@@ -38,62 +38,23 @@ import { SHARED_POINTER_HEADING, readSharedSections, readSkillEffective } from '
 // Keep these verbatim against the H2 headings in the generated SKILL.md files.
 // If gen-skill-docs renames a heading, test/skill-fixture.test.ts fails free.
 
-/** /review E2E (sql-injection, enum-completeness, design-lite): the core
- *  review workflow without the shared preamble, Review Army, or Fix-First. */
+/** /review E2E (sql-injection, enum-completeness): the core
+ *  review workflow without the shared preamble, outside voice, or Fix-First. */
 export const REVIEW_E2E_SECTIONS = [
-  'Step 0: Detect platform and base branch',
-  'Step 1: Check branch',
-  'Step 2: Read the checklist',
-  'Step 2.5: Check for review bot comments',
-  'Step 3: Get the diff',
-  'Step 4: Critical pass (core review)',
-  'Confidence Calibration',
-  'Important Rules',
-];
-
-/** Review Army E2E: core workflow + Scope Drift / Plan Completion Audit
- *  (delivery-audit test) + Step 4.5 specialist dispatch (quality score,
- *  JSON findings schema, MULTI-SPECIALIST consensus, Red Team). */
-export const REVIEW_ARMY_E2E_SECTIONS = [
-  'Step 0: Detect platform and base branch',
-  'Step 1: Check branch',
-  'Step 1.5: Scope Drift Detection',
-  'Step 2: Read the checklist',
-  'Step 2.5: Check for review bot comments',
-  'Step 3: Get the diff',
-  'Step 4: Critical pass (core review)',
-  'Confidence Calibration',
-  'Step 4.5: Review Army — Specialist Dispatch',
-  'Important Rules',
-];
-
-/** /retro E2E (retro, retro-base-branch): the repo-scoped retro flow
- *  (Steps 0-14 live under Instructions/Prior Learnings/Capture Learnings)
- *  + the narrative report template. Global mode and Compare mode are not
- *  exercised by the E2E tests and are dropped. */
-export const RETRO_E2E_SECTIONS = [
-  'Step 0: Detect platform and base branch',
-  'User-invocable',
-  'Arguments',
-  'Instructions',
-  'Prior Learnings',
-  'Capture Learnings',
-  'Engineering Retro: [date range]',
-  'Tone',
-  'Important Rules',
+  '1. Load the change',
+  '2. Independent readers',
+  '4. Repair',
+  '6. Record and report',
 ];
 
 /** codex-review-findings E2E against the Codex host variant
  *  (.agents/skills/gstack-review/SKILL.md). Same core workflow as
  *  REVIEW_E2E_SECTIONS. */
 export const CODEX_REVIEW_E2E_SECTIONS = [
-  'Step 0: Detect platform and base branch',
-  'Step 1: Check branch',
-  'Step 2: Read the checklist',
-  'Step 3: Get the diff',
-  'Step 4: Critical pass (core review)',
-  'Confidence Calibration',
-  'Important Rules',
+  '1. Load the change',
+  '2. Independent readers',
+  '4. Repair',
+  '6. Record and report',
 ];
 
 // ─── Parsing internals ──────────────────────────────────────────────────────
@@ -331,7 +292,7 @@ export function extractDesignResearchContract(skill: string): string {
  * review-mode section, skipping the Section index and STOP pointers whose
  * install paths don't exist in a temp fixture. The fixture seeds no install, so
  * every ~/.claude/skills/gstack/ path (bin/ helpers and lib/ scripts alike)
- * points at this checkout, as review-design-lite does.
+ * points at this checkout, as review-sql-injection does.
  */
 export function extractCodexReviewExcerpt(root: string): string {
   const full = fs.readFileSync(path.join(root, 'codex', 'SKILL.md'), 'utf-8');

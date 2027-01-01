@@ -7,7 +7,6 @@
  */
 import { RELEASE_RESULT_CODES } from './result-codes-release';
 import { CAPY_RESULT_CODES } from './result-codes-capy';
-import { BUDGET_RESULT_CODES } from './result-codes-budget';
 import { EVAL_RESULT_CODES } from './result-codes-eval';
 import { PLAN_RESULT_CODES } from './result-codes-plan';
 import { AUTOPLAN_RESULT_CODES } from './result-codes-autoplan';
@@ -102,21 +101,6 @@ export const RESULT_CODES = {
     summary: 'a required phase or one of its voices has no terminal outcome or no bound output file',
     fix: 'finish the phase; a missing voice is missing coverage, never N/A by default',
   },
-  ARTIFACT_GUARD_LINE_MISSING: {
-    anchor: 'artifact-guard-line-missing', doc: 'crew/docs/troubleshooting.md',
-    summary: 'an unattended run’s review-record.md does not state whether the publication guard was enforced',
-    fix: 'start the run through gstack-skill-start so its GUARD_ENFORCED or GUARD_NOT_INSTALLED line is recorded',
-  },
-  GUARD_NOT_INSTALLED: {
-    anchor: 'guard-not-installed', doc: 'crew/docs/troubleshooting.md',
-    summary: 'this host does not execute the autoplan publication hook, so phase publication order is unverified',
-    fix: 'nothing to do on this host; the run record carries this line, and the snapshot hashes per phase stand in for the guard',
-  },
-  REVIEW_STATUS_MISMATCH: {
-    anchor: 'review-status-mismatch', doc: 'crew/docs/troubleshooting.md',
-    summary: 'the review-log row claims a status or count that its findings file contradicts',
-    fix: 'log through `--findings <file>` and let the row be derived; fix the findings file, not the claim',
-  },
   GATE_REV_STALE: {
     anchor: 'gate-rev-stale', doc: 'crew/docs/troubleshooting.md',
     summary: 'the reply answers an older revision of the gate list',
@@ -178,7 +162,7 @@ export const RESULT_CODES = {
     summary: 'setup tried to move an install made before v1.91.231.0 to production-only dependencies, the production install failed, and setup put the full install back',
     fix: 'read the cause on the warning line (offline, proxy, disk full), fix it, then re-run ./setup; the full install keeps working meanwhile',
   },
-  // C-stamp (plan C1, C2, C3, C5, C7): ship policy, restamp, tree receipt, ship receipt.
+  // C-stamp (plan C1, C2, C3, C5, C7): ship policy, restamp, tree receipt.
   POLICY_SOURCE_UNAVAILABLE: {
     anchor: 'policy-source-unavailable', doc: 'crew/docs/troubleshooting.md',
     summary: 'policy source unavailable: origin/<base> is not a resolvable commit, or a pin file committed on it cannot be read, so the reviewed .gstack/ship-policy.json cannot be read',
@@ -202,7 +186,7 @@ export const RESULT_CODES = {
   REPO_COMMANDS_NOT_ALLOWED: {
     anchor: 'repo-commands-not-allowed', doc: 'crew/docs/troubleshooting.md',
     summary: 'repo commands not executed: the policy declares commands and this invocation did not opt in',
-    fix: 'pass --allow-repo-commands (what /ship does), or run without the release tool',
+    fix: 'pass --allow-repo-commands, or run without the release tool',
   },
   QUEUE_STALE: {
     anchor: 'queue-stale', doc: 'crew/docs/troubleshooting.md',
@@ -217,7 +201,7 @@ export const RESULT_CODES = {
   RESTAMP_MERGE_CONFLICT: {
     anchor: 'restamp-merge-conflict', doc: 'crew/docs/troubleshooting.md',
     summary: 'the gate-ahead merge of the branch and its predecessor conflicts; nothing written',
-    fix: 'merge the predecessor into the branch under /ship Step 3’s conflict rules, then run --after again',
+    fix: 'merge the predecessor into the branch, then run --after again',
   },
   RESTAMP_RELEASE_TOOL_FAILED: {
     anchor: 'restamp-release-tool-failed', doc: 'crew/docs/troubleshooting.md',
@@ -278,16 +262,6 @@ export const RESULT_CODES = {
     anchor: 'history-policy-violation', doc: 'crew/docs/troubleshooting.md',
     summary: 'the policy says history: merge-only and the plan squashes, rebases or rewrites the branch',
     fix: 'merge the base branch instead (git merge origin/<base>) and keep every commit',
-  },
-  RECEIPT_MISSING: {
-    anchor: 'receipt-missing', doc: 'crew/docs/troubleshooting.md',
-    summary: 'no ```gstack-ship-receipt``` block was found in the PR body',
-    fix: 'write it with `gstack-ship-receipt write ... --pr <n>` (/ship Step 18) before reading it',
-  },
-  RECEIPT_INVALID: {
-    anchor: 'receipt-invalid', doc: 'crew/docs/troubleshooting.md',
-    summary: 'the ship receipt block does not validate against the ship-receipt schema',
-    fix: 'regenerate it with `gstack-ship-receipt write`; never hand-edit the block',
   },
   // B-runner (gstack-autoplan, gstack-outside-voice, lib/spend-ledger.ts).
   EXECUTION_UNKNOWN: {
@@ -354,7 +328,7 @@ export const RESULT_CODES = {
   REALITY_RECEIPT_MISSING: {
     anchor: 'reality-receipt-missing', doc: 'crew/docs/troubleshooting.md',
     summary: 'a `REALITY:` line names its row but carries no file:line or commit receipt',
-    fix: 'cite where the check was made (`path:line`, `path:line-line` or a commit sha); a row without a receipt is a claim, not a row',
+    fix: 'cite where the check was made (`path:line`, `path:line-line` or a commit sha; write a 64-character sha as `commit <sha>`); a row without a receipt is a claim, not a row',
   },
   // C-pregate (plan C4, C6, C8): generated-file registry, issue links, the cheap pre-gate.
   REGEN_REGISTRY_INVALID: {
@@ -421,21 +395,6 @@ export const RESULT_CODES = {
     anchor: 'pregate-remote-uncleared', doc: 'crew/docs/troubleshooting.md',
     summary: 'a requires-remote lane obligation (a platform lane this machine cannot run) has no matching receipt',
     fix: 'dispatch the named workflow job, then pass its run id with `gstack-pregate clear --remote <workflow/job> --run-url <url>` (or an evidence bundle lane) before publishing',
-  },
-  ISSUE_UNREADABLE: {
-    anchor: 'issue-unreadable', doc: 'crew/docs/troubleshooting.md',
-    summary: 'an issue a closure trailer or --issue names could not be read through gstack-issue-guard, so its link is Refs, never Fixes',
-    fix: 'check `gh auth status` and the issue number; rerun gstack-issue-links once the issue reads',
-  },
-  ISSUE_LOOKUP_FAILED: {
-    anchor: 'issue-lookup-failed', doc: 'crew/docs/troubleshooting.md',
-    summary: 'gstack-issue-links could not read the repository, this PR\'s author, the open PRs closing a fixed issue, or the flake issues naming a CI run, so Related or Flake lines may be missing or list the owner\'s own PRs',
-    fix: 'check `gh auth status` and the repository (`--repo <owner/repo>`), pass `--author <login>` when gh runs as an app, then rerun gstack-issue-links; report the gap in the handoff if it still fails',
-  },
-  ISSUE_LINKS_MISSING: {
-    anchor: 'issue-links-missing', doc: 'crew/docs/troubleshooting.md',
-    summary: 'the PR body lacks a line gstack-issue-links wrote to issues.json, so the body and the ship receipt would disagree about what the PR closes or relates to',
-    fix: 'paste every line gstack-issue-links printed under `## Issues` in the body, then rerun gstack-ship-receipt write; nothing was written',
   },
   // PR E (multi-agent wave): gstack-eval-plan, gstack-lane-check, gstack-evidence verify,
   // gstack-owner-brief, gstack-contributor-mode, gstack-banned-terms.
@@ -647,12 +606,6 @@ export const RESULT_CODES = {
     summary: 'GSTACK_IOS_LAUNCH_ENV is set but is not a JSON object of string to string, or sets a GSTACK_ variable the debug bridge reserves, so the app was not launched',
     fix: 'set it to a JSON object such as GSTACK_IOS_LAUNCH_ENV=\'{"DEBUG_BRIDGE":"1"}\' (string values, no GSTACK_ keys), or unset it, then restart gstack-ios-qa-daemon',
   },
-  // Fix wave 2026-10-15, PR 4 (item 17, #3182).
-  OUTSIDE_VOICE_UNAVAILABLE: {
-    anchor: 'outside-voice-unavailable',
-    summary: 'a plan review ran without its second opinion: the outside provider did not run or failed, and the bounded native Plan reviewer was not offered or did not finish within five minutes',
-    fix: 'repair the provider the line names (install it, or log in with `codex login`); for the native fallback use Claude Code 2.1.277 or later with background tasks enabled (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` unset), then re-run the review',
-  },
   // Field list 2, W6: the public copy of an autoplan run.
   ARTIFACT_MACHINE_PATH: {
     anchor: 'artifact-machine-path', doc: 'crew/docs/troubleshooting.md',
@@ -677,88 +630,16 @@ export const RESULT_CODES = {
   },
   EVAL_MODEL_OLD_GENERATION: {
     anchor: 'eval-model-old-generation', doc: 'crew/docs/troubleshooting.md',
-    summary: 'an arm, judge, reader or simulator is gpt-4o or a model lib/pricing.ts marks superseded_by (R116), or an arm is not the newest id of a family the eval model rules order newest first',
-    fix: 'use the replacement the MODEL_GENERATION or EVAL_MODEL line names; a competitor system tested as its vendor ships it declares its built-in model with a vendor-default: line in ## Models; or reorder families in .gstack/eval-models.json in a reviewed PR',
+    summary: 'an arm, judge, reader, simulator or price-gate call row is gpt-4o or a model lib/pricing.ts marks superseded_by (R116), or an arm is not the newest id of a family the eval model rules order newest first',
+    fix: 'use the replacement the MODEL_GENERATION or EVAL_MODEL line names; a study preregistered before 2026-12-23 passes its plan with --prereg <file>; or reorder families in .gstack/eval-models.json in a reviewed PR',
   },
   EVAL_MODEL_GENERATION_UNRESOLVED: {
     anchor: 'eval-model-generation-unresolved', doc: 'crew/docs/troubleshooting.md',
     summary: 'the eval model rules declare families (newest generation only) and an arm names a model in none of them, so its generation cannot be checked',
     fix: 'add the model to its family in .gstack/eval-models.json (newest first) in a reviewed PR, or pick a model a family lists',
   },
-  // #3226: gstack-error-capture (lib/dx-error-capture.ts) prints these; exit codes and recovery live there.
-  DX_CAPTURE_USAGE: {
-    anchor: 'dx-capture-usage',
-    summary: 'gstack-error-capture arguments are malformed: an unknown flag, a flag missing its value, no `--`, or no command after it',
-    fix: 'gstack-error-capture [--deadline <s>] [--max-bytes <n>] [--pass-env NAME,...] [--copy-config <path>] [--cwd <dir>] [--approved] [--launch-check] -- <cmd> [args]',
-  },
-  DX_CAPTURE_BAD_DEADLINE: {
-    anchor: 'dx-capture-bad-deadline',
-    summary: '--deadline is not a positive number of seconds (at most 3600, up to 3 decimals)',
-    fix: '--deadline 20',
-  },
-  DX_CAPTURE_BAD_MAX_BYTES: {
-    anchor: 'dx-capture-bad-max-bytes',
-    summary: '--max-bytes is not an integer from 1 to 1048576',
-    fix: '--max-bytes 65536',
-  },
-  DX_CAPTURE_BAD_PASS_ENV: {
-    anchor: 'dx-capture-bad-pass-env',
-    summary: '--pass-env names an invalid or unset variable, or one the containment owns (PATH, HOME, XDG_CONFIG_HOME, TERM, USERPROFILE)',
-    fix: '--pass-env NAME with NAME set in the calling environment',
-  },
-  DX_CAPTURE_BAD_CWD: {
-    anchor: 'dx-capture-bad-cwd',
-    summary: '--cwd is not an existing directory',
-    fix: '--cwd <existing directory> --approved',
-  },
-  DX_CAPTURE_APPROVAL_REQUIRED: {
-    anchor: 'dx-capture-approval-required',
-    summary: '--pass-env, --copy-config or --cwd was given without --approved; they hand the target credentials or real files',
-    fix: 'ask the user to approve the named variables, files or directory, then add --approved',
-  },
-  DX_CAPTURE_CONFIG_REFUSED: {
-    anchor: 'dx-capture-config-refused',
-    summary: '--copy-config names a missing file, a symlink, a non-regular file, a path outside HOME, a duplicate, or a file over 1 MiB',
-    fix: '--copy-config <regular file under $HOME, no symlinks>',
-  },
-  DX_CAPTURE_NOT_FOUND: {
-    anchor: 'dx-capture-not-found',
-    summary: 'the command does not resolve to an executable file; the record carries launch "not_found" and nothing ran',
-    fix: 'install the command or pass its absolute path after --',
-  },
-  DX_CAPTURE_TEMP_DIR: {
-    anchor: 'dx-capture-temp-dir',
-    summary: 'the private 0700 containment directory under the gstack state root could not be created',
-    fix: 'make $GSTACK_STATE_ROOT/error-capture a writable directory you own (not a symlink), then rerun',
-  },
-  DX_CAPTURE_CONTAINMENT_UNAVAILABLE: {
-    anchor: 'dx-capture-containment-unavailable',
-    summary: 'process-group or Windows job containment is unavailable on this platform; nothing ran',
-    fix: 'run the capture on Linux, macOS or Windows with job objects available',
-  },
-  DX_CAPTURE_SUPERVISOR_FAILED: {
-    anchor: 'dx-capture-supervisor-failed',
-    summary: 'the deadline supervisor failed before reporting a result',
-    fix: 'rerun the same command once; if it repeats, run bin/gstack-qa-deadline --help to check the supervisor',
-  },
-  DX_CAPTURE_INTERRUPTED: {
-    anchor: 'dx-capture-interrupted',
-    summary: 'the helper received SIGINT, SIGTERM or SIGHUP; the target group was killed and no record was printed',
-    fix: 'rerun the same command without interrupting it',
-  },
-  DX_CAPTURE_REDACTION_FAILED: {
-    anchor: 'dx-capture-redaction-failed',
-    summary: 'the finished record still matched a secret check, so nothing was printed',
-    fix: 'do not rerun with more --pass-env; report the command name to the gstack maintainers',
-  },
-  DX_CAPTURE_INTERNAL: {
-    anchor: 'dx-capture-internal',
-    summary: 'unexpected helper failure; the line names the error class and its first stack frame',
-    fix: 'rerun once; if it repeats, report the printed frame to the gstack maintainers',
-  },
   ...RELEASE_RESULT_CODES,
   ...CAPY_RESULT_CODES,
-  ...BUDGET_RESULT_CODES,
   ...EVAL_RESULT_CODES,
   ...PLAN_RESULT_CODES,
   ...AUTOPLAN_RESULT_CODES,

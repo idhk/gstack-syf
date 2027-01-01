@@ -27,7 +27,11 @@ triggers:
 **On the gstack-browser fallback, the browser-skills runtime applies.** Before
 prototyping, run `$B skill list` and read each candidate with `$B skill show
 <name>`; on a confident match (host, triggers, args all line up) run `$B skill
-run <name> [--arg key=value ...]` and emit its JSON. No match: prototype with
+run <name> [--arg key=value ...]` and emit its JSON. A skill marked
+`[not allowed yet]` came with this project. If only such a one matches, run
+`$B skill allow <name>`, read its files, tell the user what they do, and ask
+(AskUserQuestion) whether it may run here; on yes run the command it printed, on
+no treat it as no match. Never allow one without that yes. No match: prototype with
 `$B goto`, `$B text`, `$B html`, `$B links`, then append the one-line nudge
 "Say /skillify to make this a permanent skill (200ms on next call)." Codified
 skills only exist on this path — Aside has its own skills (`aside skills list`).
@@ -63,7 +67,7 @@ If the intent implies writes — verbs like *submit*, *post*, *send*, *log
 in*, *click X*, *fill the form*, *delete*, *create*, *order*, *book* —
 respond:
 
-> "/scrape is read-only. For a mutating flow, ask for a /qa flow (it
+> "/scrape is read-only. For a mutating flow, use /browse (it
 > drives the same Aside browser under the mutating-action consent rule) or
 > drive it yourself in Aside."
 
@@ -168,7 +172,7 @@ blindly.
 
 ## What this skill does NOT do
 
-- Mutating actions (ask for a /qa flow, or the user drives it in Aside)
+- Mutating actions (use /browse, or the user drives it in Aside)
 - Sign-in the user has not already done in Aside — no typed credentials
   (fallback browser only: /setup-browser-cookies or `$B handoff`)
 - Multi-page crawls (this is one page per call)

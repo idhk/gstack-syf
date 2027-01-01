@@ -13,15 +13,13 @@
  *     EGRESS_RECEIPT_FAILED when it cannot be written; fail-open sinks warn
  *     on stderr and proceed.
  *   - Content-free: never payload text, never credentials — a sha256 of the
- *     exact bytes sent plus a byte count only (semantic-reviews.jsonl
- *     precedent). Sinks where a subprocess/SDK owns the bytes record
+ *     exact bytes sent plus a byte count only. Sinks where a subprocess/SDK owns the bytes record
  *     sha256: null.
  *   - Tamper-evident: each line carries `prev` = sha256 of the previous raw
  *     line ("" for line 1). `verifyLedger` recomputes the chain.
  *
  * Node builtins only, so bun TS binaries and the compiled browse binary can
- * both import it (same constraint as browse/src/security.ts: no native
- * modules).
+ * both import it (no native modules).
  */
 
 import { createHash } from 'node:crypto';

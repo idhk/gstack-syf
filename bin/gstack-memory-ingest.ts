@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bun --no-env-file --config=/dev/null
+#!/usr/bin/env -S bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null
 /**
  * gstack-memory-ingest — V1 memory ingest helper.
  *
@@ -27,8 +27,9 @@
  *   ~/.gstack/builder-profile.jsonl                 — typed: builder-profile-entry
  *
  * State: ~/.gstack/.transcript-ingest-state.json (LOCAL per ED1, never synced).
- * Secret scanning: opt-in gitleaks over each rendered page via
- * lib/gstack-memory-helpers#secretScanText (D19).
+ * Secret scanning: every page passes lib/memory-page-secrets, which leaves out
+ * lines that may hold a password or key; --scan-secrets adds gitleaks over each
+ * rendered page via lib/gstack-memory-helpers#secretScanText (D19).
  * Concurrent-write handling: partial-flag + re-ingest on next pass (D10).
  *
  * V1.0 NOTE: Cursor SQLite extraction is a V1.0.1 follow-up. The plan promoted it to
@@ -46,6 +47,7 @@ import {
   readdirSync,
   readFileSync,
   writeFileSync,
+  lstatSync,
   statSync,
   mkdirSync,
   mkdtempSync,
@@ -57,7 +59,7 @@ import {
   rmSync,
   realpathSync,
 } from "fs";
-import { join, basename, dirname, delimiter, relative } from "path";
+import { join, basename, dirname, delimiter, relative, isAbsolute } from "path";
 import { execFileSync, spawn, type ChildProcess } from "child_process";
 import { spawnSync } from "../lib/spawn-sync";
 import { homedir } from "os";
@@ -70,9 +72,10 @@ import {
   detectEngineTier,
   withErrorContext,
 } from "../lib/gstack-memory-helpers";
-import { execGbrainText, gbrainConfigDir, spawnGbrain, spawnGbrainAsync } from "../lib/gbrain-exec";
-import { classifyGbrainMcpEntry, type GbrainMcpEntry } from "../lib/gbrain-mcp-locality";
+import { buildGbrainEnv, execGbrainText, gbrainConfigDir, spawnGbrain, spawnGbrainAsync } from "../lib/gbrain-exec";
+import { brainTrust, isRemoteHttpBrain, type BrainTrust } from "../lib/brain-trust";
 import { constrainSourceId, parseSourcesList } from "../lib/gbrain-sources";
+import { CHECK_NOTES, isCodeSource, noteSource, refuseNoteSource } from "../lib/note-source";
 import {
   BISECT_AFTER_REFUSALS,
   DEFAULT_GET_CAP,
@@ -97,11 +100,19 @@ import {
   type StateEntry,
 } from "../lib/memory-ingest-landing";
 import { writeReceipt } from "../lib/egress-receipt";
-import { artifactBody } from "../lib/memory-artifact-body";
+import { ARTIFACT_BODY_MAX_CHARS, artifactBody } from "../lib/memory-artifact-body";
+import { KEY_CHECK_VERSION, dropCutWord, leaveOutSecrets } from "../lib/memory-page-secrets";
+import { computeNonRedacted, type DecisionEvent } from "../lib/gstack-decision";
 import { checkOwnedStagingDir, STAGING_MARKER } from "../lib/staging-guard";
 import { hasRepoPolicyStore, repoPolicyTierBatch } from "../lib/gbrain-repo-policy-client";
+import { originUrls, urlsLimit } from "../lib/code-intelligence/selection";
+import { GitNoAnswer } from "../lib/git-answer";
 import { resolveStateRoot, mergedStateRoots, type StateRootEnv } from "../lib/state-root";
 import {
+  keptFromBrain,
+  noRepository,
+  pagePolicy,
+  walkMarkdown,
   cutoffExclusion,
   purgeStagedTranscripts,
   readTranscriptConsent,
@@ -150,6 +161,8 @@ type MemoryType =
   | "transcript"
   | "eureka"
   | "learning"
+  | "decision"
+  | "checkpoint"
   | "timeline"
   | "ceo-plan"
   | "design-doc"
@@ -170,6 +183,8 @@ interface PageRecord {
   start_time?: string;
   end_time?: string;
   partial?: boolean;
+  /** The body ends where the page limit cut it. */
+  cut?: boolean;
   size_bytes: number;
   content_sha256: string;
 }
@@ -242,7 +257,7 @@ const HOME = homedir();
 const GSTACK_HOME = resolveStateRoot();
 const STATE_PATH = join(GSTACK_HOME, ".transcript-ingest-state.json");
 const LOCK_PATH = `${STATE_PATH}.lock`;
-/** Machine-local, never-federated source for --include-unattributed transcripts (A4). */
+/** gstack's own never-federated source for --include-unattributed transcripts (A4). */
 const UNATTRIBUTED_SOURCE_ID = "gstack-transcripts-unattributed";
 const DEFAULT_INCREMENTAL_BUDGET_MS = 50;
 
@@ -250,6 +265,8 @@ const ALL_TYPES: MemoryType[] = [
   "transcript",
   "eureka",
   "learning",
+  "decision",
+  "checkpoint",
   "timeline",
   "ceo-plan",
   "design-doc",
@@ -311,9 +328,11 @@ Options:
   --quiet              Suppress per-file output (still prints summary).
   --benchmark          Time the run; report bytes-per-second + total.
   --include-unattributed  Ingest sessions with no resolvable git remote into the
-                       machine-local, never-federated gbrain source
-                       ${UNATTRIBUTED_SOURCE_ID}. Refused when the brain is
-                       remote (Postgres or HTTP); such pages stay local.
+                       never-federated gbrain source
+                       ${UNATTRIBUTED_SOURCE_ID}. A remote Postgres brain
+                       gets them only when it is marked personal
+                       (brain_trust_policy@<id>), a brain your agent reaches
+                       over HTTP never does; otherwise they stay local.
   --all-history        Walk transcripts older than 90 days too.
   --sources <list>     Comma-separated subset: ${ALL_TYPES.join(",")}
                        Default: every type, minus transcript unless
@@ -611,6 +630,24 @@ function* walkGstackArtifacts(ctx: WalkContext): Generator<{ path: string; type:
     yield { path: builderProfile, type: "builder-profile-entry" };
   }
 
+  // Global retros: ~/.gstack/retros/*.{md,json}
+  if (ctx.args.sources.has("retro")) {
+    const globalRetros = join(GSTACK_HOME, "retros");
+    if (existsSync(globalRetros)) {
+      let ge: string[];
+      try {
+        ge = readdirSync(globalRetros);
+      } catch {
+        ge = [];
+      }
+      for (const e of ge) {
+        if (!e.startsWith(".") && (e.endsWith(".md") || e.endsWith(".json"))) {
+          yield { path: join(globalRetros, e), type: "retro" };
+        }
+      }
+    }
+  }
+
   if (!existsSync(projectsRoot)) return;
   let slugs: string[];
   try {
@@ -632,6 +669,30 @@ function* walkGstackArtifacts(ctx: WalkContext): Generator<{ path: string; type:
     const learnings = join(projDir, "learnings.jsonl");
     if (existsSync(learnings) && ctx.args.sources.has("learning")) {
       yield { path: learnings, type: "learning" };
+    }
+
+    // decisions.jsonl
+    const decisions = join(projDir, "decisions.jsonl");
+    if (existsSync(decisions) && ctx.args.sources.has("decision")) {
+      yield { path: decisions, type: "decision" };
+    }
+
+    // checkpoints/*.md (/context-save)
+    if (ctx.args.sources.has("checkpoint")) {
+      const checkpointsDir = join(projDir, "checkpoints");
+      if (existsSync(checkpointsDir)) {
+        let ce: string[];
+        try {
+          ce = readdirSync(checkpointsDir);
+        } catch {
+          ce = [];
+        }
+        for (const e of ce) {
+          if (!e.startsWith(".") && e.endsWith(".md")) {
+            yield { path: join(checkpointsDir, e), type: "checkpoint" };
+          }
+        }
+      }
     }
 
     // timeline.jsonl
@@ -684,7 +745,7 @@ function* walkGstackArtifacts(ctx: WalkContext): Generator<{ path: string; type:
           pe = [];
         }
         for (const e of pe) {
-          if (e.endsWith(".md")) {
+          if (!e.startsWith(".") && (e.endsWith(".md") || e.endsWith(".json"))) {
             yield { path: join(retroDir, e), type: "retro" };
           }
         }
@@ -720,6 +781,8 @@ interface ParsedSession {
   message_count: number;
   tool_calls: number;
   body: string;
+  /** The body ends where the page limit cut it. */
+  cut: boolean;
   partial: boolean;
 }
 
@@ -827,7 +890,7 @@ export function parseTranscriptJsonl(path: string, raw?: string): ParsedSession 
     }
   }
 
-  const body = bodyParts.join("\n\n").slice(0, 200000); // hard cap 200KB
+  const body = bodyParts.join("\n\n");
 
   return {
     agent,
@@ -837,7 +900,8 @@ export function parseTranscriptJsonl(path: string, raw?: string): ParsedSession 
     end_time,
     message_count: messageCount,
     tool_calls: toolCalls,
-    body,
+    body: body.slice(0, ARTIFACT_BODY_MAX_CHARS), // hard cap 200KB
+    cut: body.length > ARTIFACT_BODY_MAX_CHARS,
     partial,
   };
 }
@@ -866,6 +930,22 @@ function extractContentText(rec: any): string {
 // share a small set of cwds — without this an 11.7K-file probe would spawn git
 // 11.7K times instead of once per distinct cwd.
 const REMOTE_MEMO = new Map<string, string>();
+/** Folders Git could not answer for, or that are gone: they may belong to a repository the user keeps out. */
+const REMOTE_UNKNOWN = new Set<string>();
+/**
+ * Folders Git did not answer for. No answer is not "no repository": filed that way, the session would stay
+ * in the wrong source, or get past its repository's `deny`. So it waits, and the next run asks again.
+ */
+const REMOTE_NO_ANSWER = new Set<string>();
+/** After one folder has used the first limit, a Git that hangs costs the short one for each folder left. */
+const GIT_FIRST_LIMIT_MS = 30_000;
+const GIT_NEXT_LIMIT_MS = 5_000;
+let sessionsWaiting = 0;
+/** A page names one remote; a policy can hold any URL of its origin. */
+const ORIGIN_URLS = new Map<string, string[]>();
+const originsOf = (remote: string): string[] => ORIGIN_URLS.get(remote) ?? [];
+/** Remotes with an origin URL whose policy can't be read. */
+const POLICY_UNREADABLE = new Set<string>();
 
 function resolveGitRemote(cwd: string): string {
   if (!cwd) return "";
@@ -877,22 +957,40 @@ function resolveGitRemote(cwd: string): string {
 }
 
 function resolveGitRemoteUncached(cwd: string): string {
+  if (!existsSync(cwd)) REMOTE_UNKNOWN.add(cwd);
   try {
-    // execFileSync (no shell) so `cwd` cannot trigger command substitution.
+    // spawnSync (no shell) so `cwd` cannot trigger command substitution.
     // Transcript JSONL records are an untrusted surface (a poisoned `.cwd`
     // value containing `"$(...)"` survived `JSON.stringify` interpolation
     // into a `/bin/sh -c` context, since JSON quoting does not escape `$`
     // or backticks). Mirrors the execFileSync pattern this module already
     // uses for `gbrainAvailable()` (line 762) and `gbrainPutPage()` (line 816).
-    const out = execFileSync("git", ["-C", cwd, "remote", "get-url", "origin"], {
-      encoding: "utf-8",
-      timeout: 2000,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    return canonicalizeRemote(out.trim());
-  } catch {
+    // The URL a policy limits, if one does, so every later policy check of the page sees it.
+    const urls = originUrls(cwd, REMOTE_NO_ANSWER.size > 0 ? GIT_NEXT_LIMIT_MS : GIT_FIRST_LIMIT_MS);
+    const limited = urlsLimit(urls);
+    const remote = canonicalizeRemote(limited?.url ?? urls[0] ?? "");
+    if (remote) ORIGIN_URLS.set(remote, [...new Set([...originsOf(remote), ...urls])]);
+    if (limited?.limit === "error") POLICY_UNREADABLE.add(remote);
+    return remote;
+  } catch (err) {
+    (err instanceof GitNoAnswer ? REMOTE_NO_ANSWER : REMOTE_UNKNOWN).add(cwd);
     return "";
   }
+}
+
+/** Whether a session waits for the next run because Git did not answer for its folder; probe and prepare both ask. */
+function waitsForGit(cwd: string | undefined | null): boolean {
+  if (!cwd) return false;
+  resolveGitRemote(cwd);
+  if (!REMOTE_NO_ANSWER.has(cwd)) return false;
+  sessionsWaiting++;
+  return true;
+}
+
+function reportSessionsWaiting(): void {
+  if (sessionsWaiting === 0) return;
+  const [first, ...more] = REMOTE_NO_ANSWER;
+  reportPage(`left ${sessionsWaiting} transcript(s) for the next run: Git did not answer for ${first}${more.length ? ` and ${more.length} more folder(s)` : ""}`);
 }
 
 function repoSlug(remote: string): string {
@@ -963,6 +1061,7 @@ export function buildTranscriptPage(path: string, session: ParsedSession): PageR
     `source_path: ${path}`,
   ];
   if (session.partial) fmLines.push("partial: true");
+  if (!remote && (!session.cwd || REMOTE_UNKNOWN.has(session.cwd))) fmLines.push("repo_unknown: true");
   fmLines.push("---");
   // The closing `---` fence MUST terminate its own line. session.body always
   // starts with "## " (never a newline), so without the trailing "\n" the fence
@@ -995,9 +1094,51 @@ export function buildTranscriptPage(path: string, session: ParsedSession): PageR
     start_time: session.start_time,
     end_time: session.end_time,
     partial: session.partial,
+    cut: session.cut,
     size_bytes: stats.size,
     content_sha256: sha,
   };
+}
+
+export function renderDecisionLogBody(raw: string, max = ARTIFACT_BODY_MAX_CHARS): string {
+  const events: DecisionEvent[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object" && typeof parsed.kind === "string") {
+        events.push(parsed as DecisionEvent);
+      }
+    } catch {
+      // Tolerate partial or malformed JSONL tail lines.
+    }
+  }
+  const active = computeNonRedacted(events);
+  if (active.length === 0) return "_No non-redacted decisions recorded._\n";
+  const sep = "\n\n---\n\n";
+  const blocks = active.map((d) => {
+    const header = `## ${d.ts || d.date || "undated"} (${d.scope || "repo"})`;
+    const parts = [header, d.decision];
+    if (d.rationale) parts.push(`Rationale: ${d.rationale}`);
+    if (d.alternatives_considered) parts.push(`Alternatives: ${d.alternatives_considered}`);
+    return parts.join("\n\n");
+  });
+  // Keep newest complete decision blocks within max (chronological oldest→newest).
+  const kept: string[] = [];
+  let used = 1; // trailing newline
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i];
+    const extra = b.length + (kept.length > 0 ? sep.length : 0);
+    if (used + extra > max) {
+      if (kept.length === 0) kept.push(dropCutWord(b.slice(0, Math.max(0, max - 1))));
+      break;
+    }
+    kept.push(b);
+    used += extra;
+  }
+  kept.reverse();
+  return kept.join(sep) + "\n";
 }
 
 function buildArtifactPage(path: string, type: MemoryType, raw?: string): PageRecord {
@@ -1005,26 +1146,41 @@ function buildArtifactPage(path: string, type: MemoryType, raw?: string): PageRe
   const sha = fileSha256(path);
   raw ??= readFileSync(path, "utf-8");
 
-  // Extract repo slug from path: ~/.gstack/projects/<slug>/...
+  // Extract repo slug from <state-root>/projects/<slug>/... (handles custom
+  // GSTACK_STATE_ROOT/GSTACK_HOME and Windows path separators).
   let slug_repo = "_unattributed";
-  const m = path.match(/\/\.gstack\/projects\/([^/]+)\//);
-  if (m) slug_repo = m[1];
+  const rel = relative(join(GSTACK_HOME, "projects"), path).split("\\").join("/");
+  if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
+    const first = rel.split("/")[0];
+    if (first) slug_repo = first;
+  } else {
+    const m = path.replace(/\\/g, "/").match(/\/\.gstack\/projects\/([^/]+)\//);
+    if (m) slug_repo = m[1];
+  }
 
   const date = new Date(stats.mtimeMs).toISOString().slice(0, 10);
-  const baseName = basename(path, path.endsWith(".jsonl") ? ".jsonl" : ".md");
+  const ext = path.endsWith(".jsonl") ? ".jsonl" : path.endsWith(".json") ? ".json" : ".md";
+  const baseName = basename(path, ext);
 
-  const slug = safeSlug(`${type}s/${slug_repo}/${date}-${baseName}`);
-  const title = `${type} — ${slug_repo} — ${date} — ${baseName}`;
+  const slug =
+    type === "decision"
+      ? safeSlug(`${type}s/${slug_repo}/${baseName}`)
+      : safeSlug(`${type}s/${slug_repo}/${date}-${baseName}`);
+  const title =
+    type === "decision"
+      ? `${type} — ${slug_repo} — ${baseName}`
+      : `${type} — ${slug_repo} — ${date} — ${baseName}`;
 
   const tags = [type, `repo:${slug_repo}`, `date:${date}`];
 
-  const body = artifactBody(path, raw);
+  const body = type === "decision" ? renderDecisionLogBody(raw) : artifactBody(path, raw);
 
   return {
     slug,
     title,
     type,
     body,
+    cut: type !== "decision" && raw.length > body.length && raw.startsWith(body),
     tags,
     source_path: path,
     git_remote: slug_repo,
@@ -1076,10 +1232,10 @@ function gbrainAvailable(): boolean {
  * Build the markdown body with YAML frontmatter (title/type/tags) injected.
  *
  * Two cases:
- *  - Page body already starts with `---\n` (transcripts) — inject into the
- *    existing frontmatter block before its close fence so gbrain's frontmatter
- *    parser picks up the fields alongside any session-level metadata the
- *    transcript builder already wrote (session_id, cwd, git_remote, etc.).
+ *  - Page body already starts with `---\n` (transcripts, checkpoints, etc.) —
+ *    strip any existing top-level `type` / `tags` keys so source frontmatter
+ *    cannot override gstack-owned metadata, then inject `type` / `tags` (plus
+ *    `title` when absent) before the close fence alongside legitimate fields.
  *  - No leading frontmatter (raw artifacts: design-docs, learnings, etc.) —
  *    wrap with a fresh frontmatter block carrying title/type/tags. Without
  *    this branch, artifact pages would land in gbrain with empty metadata.
@@ -1088,19 +1244,210 @@ function gbrainAvailable(): boolean {
  * We do NOT set `slug:` in frontmatter — the staging-dir filename is the
  * source of truth and gbrain rejects mismatches.
  */
-export function renderPageBody(page: PageRecord): string {
-  let body = page.body;
-  if (body.startsWith("---\n")) {
-    const end = body.indexOf("\n---", 4);
-    if (end > 0) {
-      const inject = [
-        `title: ${JSON.stringify(page.title)}`,
-        `type: ${page.type}`,
-        `tags:`,
-        ...page.tags.map((t) => `  - ${t}`),
-      ].join("\n");
-      body = body.slice(0, end) + "\n" + inject + body.slice(end);
+const OWNED_FRONTMATTER_KEYS: ReadonlySet<string> = new Set(["type", "tags"]);
+const TOP_LEVEL_YAML_KEY_RE = /^(?:"([^"\\]*)"|'([^']*)'|([^:\s'"#][^:]*?))[ \t]*:(?:[ \t](.*))?$/;
+const BLOCK_SCALAR_HEADER_RE = /^[|>](?:[+-]\d?|\d[+-]?)?(?:[ \t]+#.*)?$/;
+const ZERO_INDENT_SEQ_ITEM_RE = /^-(?:[ \t]|$)/;
+
+function scanFlowOrQuoteBalance(
+  line: string,
+  state: { depth: number; quote: "'" | '"' | null; atTokenStart: boolean },
+): void {
+  for (let idx = 0; idx < line.length; idx++) {
+    const ch = line[idx];
+    if (state.quote === '"') {
+      if (ch === "\\") idx++;
+      else if (ch === '"') state.quote = null;
+      continue;
     }
+    if (state.quote === "'") {
+      if (ch === "'") {
+        if (line[idx + 1] === "'") idx++;
+        else state.quote = null;
+      }
+      continue;
+    }
+    if (ch === "#" && (idx === 0 || line[idx - 1] === " " || line[idx - 1] === "\t")) break;
+    if (ch === " " || ch === "\t") continue;
+    if ((ch === '"' || ch === "'") && state.atTokenStart) {
+      state.quote = ch;
+      state.atTokenStart = false;
+    } else if (ch === "[" || ch === "{") {
+      state.depth++;
+      state.atTokenStart = true;
+    } else if (ch === "," || ch === ":") {
+      state.atTokenStart = true;
+    } else if ((ch === "]" || ch === "}") && state.depth > 0) {
+      state.depth--;
+      state.atTokenStart = false;
+    } else {
+      state.atTokenStart = false;
+    }
+  }
+}
+
+function isBlankOrCommentLine(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed === "" || trimmed.startsWith("#");
+}
+
+function nextNonBlankLine(lines: string[], from: number): string | undefined {
+  for (let j = from; j < lines.length; j++) {
+    if (lines[j].trim() !== "") return lines[j];
+  }
+  return undefined;
+}
+
+function nextContentLine(lines: string[], from: number): { index: number; line: string } | undefined {
+  for (let j = from; j < lines.length; j++) {
+    if (!isBlankOrCommentLine(lines[j])) return { index: j, line: lines[j] };
+  }
+  return undefined;
+}
+
+function stripLeadingYamlDecorators(raw: string): string {
+  let rest = raw.trim();
+  while (rest.startsWith("!") || rest.startsWith("&")) {
+    const m = rest.match(/^(?:![^\s]*|&[^\s]*)(?:\s+(.*))?$/);
+    if (!m) break;
+    rest = (m[1] ?? "").trim();
+  }
+  return rest;
+}
+
+function consumeFlowOrQuoted(lines: string[], startIdx: number, value: string): number {
+  const state: { depth: number; quote: "'" | '"' | null; atTokenStart: boolean } = {
+    depth: 0,
+    quote: null,
+    atTokenStart: true,
+  };
+  scanFlowOrQuoteBalance(value, state);
+  let i = startIdx;
+  while (i < lines.length && (state.depth > 0 || state.quote !== null)) {
+    scanFlowOrQuoteBalance(lines[i], state);
+    i++;
+  }
+  return i;
+}
+
+function topLevelYamlEntryEnd(lines: string[], startIdx: number, rawValue: string): number {
+  const value = stripLeadingYamlDecorators(rawValue);
+  let i = startIdx + 1;
+
+  if (value === "" || value.startsWith("#")) {
+    const firstContent = nextContentLine(lines, i);
+    if (firstContent && /^[ \t]/.test(firstContent.line)) {
+      const strippedFirst = stripLeadingYamlDecorators(firstContent.line);
+      const firstCh = strippedFirst[0];
+      if (firstCh === "[" || firstCh === "{" || firstCh === '"' || firstCh === "'") {
+        i = consumeFlowOrQuoted(lines, firstContent.index + 1, strippedFirst);
+      }
+    }
+    while (i < lines.length) {
+      const line = lines[i];
+      if (isBlankOrCommentLine(line)) {
+        const next = nextContentLine(lines, i + 1);
+        if (next && (/^[ \t]/.test(next.line) || ZERO_INDENT_SEQ_ITEM_RE.test(next.line))) {
+          i++;
+          continue;
+        }
+        break;
+      }
+      if (/^[ \t]/.test(line) || ZERO_INDENT_SEQ_ITEM_RE.test(line)) {
+        i++;
+        continue;
+      }
+      break;
+    }
+    return i;
+  }
+
+  if (BLOCK_SCALAR_HEADER_RE.test(value)) {
+    while (i < lines.length) {
+      const line = lines[i];
+      if (line.trim() === "") {
+        const next = nextNonBlankLine(lines, i + 1);
+        if (next && /^[ \t]/.test(next)) {
+          i++;
+          continue;
+        }
+        break;
+      }
+      if (/^[ \t]/.test(line)) {
+        i++;
+        continue;
+      }
+      break;
+    }
+    return i;
+  }
+
+  const first = value[0];
+  if (first === "[" || first === "{" || first === '"' || first === "'") {
+    i = consumeFlowOrQuoted(lines, i, value);
+  }
+
+  while (i < lines.length) {
+    const line = lines[i];
+    if (isBlankOrCommentLine(line)) {
+      const next = nextContentLine(lines, i + 1);
+      if (next && /^[ \t]/.test(next.line)) {
+        i++;
+        continue;
+      }
+      break;
+    }
+    if (/^[ \t]/.test(line)) {
+      i++;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function stripTopLevelYamlKeys(fm: string, ownedKeys: ReadonlySet<string>): { cleaned: string; hasTitle: boolean } {
+  const lines = fm.split("\n");
+  const kept: string[] = [];
+  let hasTitle = false;
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const match = TOP_LEVEL_YAML_KEY_RE.exec(line);
+    if (match) {
+      const key = (match[1] ?? match[2] ?? match[3] ?? "").trim();
+      const end = topLevelYamlEntryEnd(lines, i, match[4] ?? "");
+      if (ownedKeys.has(key)) {
+        i = end;
+        continue;
+      }
+      if (key === "title") hasTitle = true;
+      for (let j = i; j < end; j++) kept.push(lines[j]);
+      i = end;
+      continue;
+    }
+    kept.push(line);
+    i++;
+  }
+  return { cleaned: kept.join("\n"), hasTitle };
+}
+
+export function renderPageBody(page: PageRecord): string {
+  let body = page.body.startsWith("---\r\n") || page.body.startsWith("---\n")
+    ? page.body.replace(/\r\n/g, "\n")
+    : page.body;
+  const fmMatch = body.match(/^---\n(?:([\s\S]*?)\n)?---(?=\n|$)/);
+  if (fmMatch) {
+    const existingFm = fmMatch[1] ?? "";
+    const afterFence = body.slice(fmMatch[0].length);
+    const { cleaned, hasTitle } = stripTopLevelYamlKeys(existingFm, OWNED_FRONTMATTER_KEYS);
+    const injectLines: string[] = [];
+    if (!hasTitle) injectLines.push(`title: ${JSON.stringify(page.title)}`);
+    injectLines.push(`type: ${page.type}`);
+    injectLines.push(`tags: [${page.tags.map((t) => JSON.stringify(t)).join(", ")}]`);
+    const trimmedCleaned = cleaned.replace(/^\n+|\n+$/g, "");
+    const fmBody = trimmedCleaned ? `${trimmedCleaned}\n${injectLines.join("\n")}` : injectLines.join("\n");
+    body = `---\n${fmBody}\n---${afterFence}`;
   } else {
     body = [
       "---",
@@ -1138,6 +1485,8 @@ interface PreparedPage {
   /** Carry-through fields for state recording on success. */
   page_slug: string;
   partial: boolean;
+  /** Lines the key check left out of the body. */
+  left_out: number;
   /** Memory type — the per-remote policy filter (#2392) applies to transcripts only. */
   type: MemoryType;
   /**
@@ -1402,6 +1751,8 @@ async function probeMode(args: CliArgs): Promise<ProbeReport> {
     transcript: { count: 0, bytes: 0 },
     eureka: { count: 0, bytes: 0 },
     learning: { count: 0, bytes: 0 },
+    decision: { count: 0, bytes: 0 },
+    checkpoint: { count: 0, bytes: 0 },
     timeline: { count: 0, bytes: 0 },
     "ceo-plan": { count: 0, bytes: 0 },
     "design-doc": { count: 0, bytes: 0 },
@@ -1430,6 +1781,7 @@ async function probeMode(args: CliArgs): Promise<ProbeReport> {
     let remote = "";
     if (type === "transcript") {
       const { cwd } = transcriptPrefix(path);
+      if (waitsForGit(cwd)) continue;
       remote = cwd ? resolveGitRemote(cwd) : "";
       if (!args.includeUnattributed && remote === "") {
         skippedUnattributed++;
@@ -1439,6 +1791,7 @@ async function probeMode(args: CliArgs): Promise<ProbeReport> {
     }
     candidates.push({ path, type, remote });
   }
+  reportSessionsWaiting();
 
   // Batch policy check — same hasRepoPolicyStore fast path as preparePages:
   // no store on disk → zero policy work. Only transcripts with a resolved
@@ -1571,27 +1924,50 @@ export function disambiguateSlugs(
   }
 }
 
+/** How long one run reads stored pages again for the key check. The rest follows in later runs. */
+const KEY_RECHECK_MS = 60_000;
+/** A stored page whose check ended without a result is tried again after this. */
+const KEY_RECHECK_AGAIN_MS = 7 * 24 * 60 * 60 * 1000;
+/** States whose page is in the brain, or on its way there. */
+const STORED: ReadonlySet<StateEntry["status"]> = new Set(["staged", "imported_unverified", "ingested"]);
+
+/** The page is in the brain, or on its way there, and was written before the key check existed. */
+function storedUnchecked(entry: StateEntry | undefined): entry is StateEntry {
+  return !!entry && STORED.has(entry.status) && entry.key_check !== KEY_CHECK_VERSION;
+}
+
+function reportOlderPage(slug: string, sourceId: string): void {
+  reportPage(`the older page ${slug} is still in the brain and may hold a password or key: change it, and delete the page with gbrain delete ${slug} --source-id ${sourceId}`);
+}
+
+function reportSecretsLeftOut(pages: PreparedPage[], state: IngestState, stored: { excluded: number; unread: number }): void {
+  const cleaned = pages.filter((p) => p.left_out > 0);
+  if (cleaned.length > 0) {
+    const lines = cleaned.reduce((sum, p) => sum + p.left_out, 0);
+    const more = cleaned.length > 5 ? ` and ${cleaned.length - 5} more` : "";
+    reportPage(`left out ${lines} line(s) that may hold a password or key: ${cleaned.slice(0, 5).map((p) => p.source_path).join(", ")}${more}. Your files are unchanged.`);
+  }
+  const before = cleaned.filter((p) => storedUnchecked(state.sessions[p.source_path])).length;
+  if (before > 0) {
+    reportPage(`${before} of these note(s) were in the brain before, so change any password or key in them: the brain keeps older versions of a page.`);
+  }
+  if (stored.excluded > 0) reportPage(`${stored.excluded} stored session(s) were not checked for passwords and keys, because your settings now keep them out of the brain.`);
+  if (stored.unread > 0) reportPage(`${stored.unread} stored note(s) still have to be checked for passwords and keys; the next runs do that.`);
+}
+
 /**
  * Prepare phase: walk sources, apply incremental filters, parse into PageRecord,
- * render bodies with frontmatter, then apply the optional secret scan.
+ * leave out lines that may hold a password or key, render bodies with
+ * frontmatter, then apply the optional gitleaks scan.
  * Returns the PreparedPage[] to stage + counts of files
  * filtered at each gate.
  *
- * Secret scanning policy (post 2026-05-10 perf review):
- *
- *   The actual cross-machine exfiltration boundary is `gstack-brain-sync`,
- *   which runs a regex-based secret scanner on the staged diff before
- *   `git commit` (see bin/gstack-brain-sync:78-110: AWS keys, GitHub
- *   tokens, OpenAI keys, PEM blocks, JWTs, bearer-token-in-JSON). That's
- *   the right place — it gates content leaving the machine.
- *
- *   memory-ingest, by contrast, moves data from one local file to a
- *   local PGLite database. Scanning every source file at ingest time
- *   doesn't change exposure (the secret already lives in plaintext
- *   where the user keeps their transcripts and artifacts) but costs
- *   ~470s on cold runs. We removed the per-file gitleaks gate as
- *   redundant defense-in-depth and made it opt-in via `--scan-secrets`
- *   for users who want belt-and-suspenders.
+ * Secret scanning policy: the brain can be a remote database and its pages are
+ * searched by agents, so every page passes the in-process key check
+ * (lib/memory-page-secrets, about 0.3 ms per KB). Pages stored before that check
+ * existed are read once more, for at most KEY_RECHECK_MS per run, and written
+ * again when a line has to go. gitleaks on top of it costs ~256 ms/file and
+ * stays opt-in via `--scan-secrets`.
  */
 function preparePages(
   args: CliArgs,
@@ -1621,6 +1997,8 @@ function preparePages(
   let skippedUnattributed = 0;
   let parseFailed = 0;
   let partialPages = 0;
+  const storedPages = { excluded: 0, unread: 0 };
+  let recheckUntil: number | undefined;
 
   // --limit semantics: "stop after N pages WRITTEN" = N policy-eligible pages.
   // When a per-remote policy store exists, eligibility is only known after the
@@ -1636,10 +2014,21 @@ function preparePages(
     // Incremental skips unchanged sources; a quarantined page is retried
     // only once its source changes, in every mode.
     const known = state.sessions[path];
-    if ((args.mode === "incremental" || known?.status === "quarantined") && !fileChangedSinceState(path, state, args.scanSecrets)) {
-      skippedDedup++;
-      continue;
+    let recheck: StateEntry | undefined;
+    if ((args.mode === "incremental" || known?.status === "quarantined") && !savedInCode(known) && !fileChangedSinceState(path, state, args.scanSecrets)) {
+      const due = storedUnchecked(known) && !(Date.now() - Date.parse(known.key_check_tried ?? "") < KEY_RECHECK_AGAIN_MS);
+      if (due) recheckUntil ??= Date.now() + KEY_RECHECK_MS;
+      if (!due || Date.now() >= recheckUntil!) {
+        if (due) storedPages.unread++;
+        skippedDedup++;
+        continue;
+      }
+      recheck = known;
+      recheck.key_check_tried = new Date().toISOString();
     }
+    const excluded = () => {
+      if (recheck) storedPages.excluded++;
+    };
 
     let page: PageRecord;
     let sourceFingerprint: SourceFingerprint;
@@ -1674,6 +2063,11 @@ function preparePages(
         if (parsedCutoff !== null) {
           if (parsedCutoff === "pre-cutoff") ctx.scope.pre_cutoff++;
           else ctx.scope.missing_start++;
+          excluded();
+          continue;
+        }
+        if (waitsForGit(session.cwd)) {
+          delete recheck?.key_check_tried;
           continue;
         }
         // The SAME gate probeMode uses (#2394) — routing both through
@@ -1682,10 +2076,14 @@ function preparePages(
         // whose remote resolves empty, both rendered git_remote "_unattributed".)
         if (!args.includeUnattributed && !sessionIsAttributable(session.cwd)) {
           skippedUnattributed++;
+          excluded();
           continue;
         }
         page = buildTranscriptPage(path, session);
-        if (!sessionRepoAllowed(ctx, page.git_remote)) continue;
+        if (!sessionRepoAllowed(ctx, page.git_remote)) {
+          excluded();
+          continue;
+        }
       } else {
         page = buildArtifactPage(path, type, raw);
       }
@@ -1695,12 +2093,28 @@ function preparePages(
       continue;
     }
 
-    const { body: renderedBody, sha: contentSha } = withContentHash(renderPageBody(page));
+    const checked = leaveOutSecrets(page.cut ? dropCutWord(page.body) : page.body);
+    const rendered = checked && renderPageBody({ ...page, body: checked.text });
+    // The rest of the page (its name, folder and frontmatter) can't lose a line, so a hit there keeps the page back.
+    const header = rendered && rendered.slice(0, 4 + rendered.slice(4).search(/^---$/m));
+    if (!header || leaveOutSecrets(`${page.slug}\n${header}`)?.leftOut !== 0) {
+      skippedSecret++;
+      reportPage(`kept ${path} out of the brain: ${header ? "its name, its folder or its header may hold a password or key" : "its text could not be checked for passwords and keys"}`);
+      if (storedUnchecked(known)) reportOlderPage(known.page_slug, known.source_id);
+      continue;
+    }
+    if (recheck && checked.leftOut === 0 && !page.cut && sourceFingerprint.sha256 === recheck.sha256) {
+      recheck.key_check = KEY_CHECK_VERSION;
+      delete recheck.key_check_tried;
+      skippedDedup++;
+      continue;
+    }
+    const { body: renderedBody, sha: contentSha } = withContentHash(rendered);
 
     // Optional belt-and-suspenders: when --scan-secrets is set, gitleaks the
-    // rendered page — the exact bytes writeStaged() hands to gbrain — and
-    // skip the file on any finding. Scanning the source file instead missed
-    // secrets that JSON escaping hides from gitleaks' rules (`KEY=\"v\"` in
+    // page as it would be with every line kept, and skip the file on any
+    // finding; a stored page that is read again is scanned as it will be
+    // written. Scanning the source file instead missed secrets that JSON escaping hides from gitleaks' rules (`KEY=\"v\"` in
     // the .jsonl, `KEY="v"` in the page). A scan that could not run
     // (scanner "missing" or "error") skips the file too: the flag promises
     // nothing unscanned gets imported. Skipped files are not recorded in
@@ -1708,7 +2122,7 @@ function preparePages(
     // gstack-brain-sync already gates the cross-machine boundary and
     // per-file gitleaks costs ~256ms/file (4-8 min on a real corpus).
     if (scanRenderedPages) {
-      const scan = secretScanText(renderedBody);
+      const scan = secretScanText(recheck ? renderedBody : withContentHash(renderPageBody(page)).body);
       if (!scan.scanned || scan.scanner !== "gitleaks" || scan.findings.length > 0) {
         skippedSecret++;
         if (!args.quiet) {
@@ -1732,12 +2146,15 @@ function preparePages(
       content_sha256: contentSha,
       page_slug: page.slug,
       partial: page.partial ?? false,
+      left_out: checked.leftOut,
       type,
       // Only transcripts carry a real remote; buildArtifactPage's git_remote
       // is a project slug, and artifacts are never policy-filtered (#2392).
       git_remote: type === "transcript" ? page.git_remote : undefined,
     });
   }
+
+  reportSessionsWaiting();
 
   // #2392: per-remote trust policy for transcript pages — the same store the
   // code-import gate honors (bin/gstack-gbrain-sync.ts). One batch spawn for
@@ -1764,7 +2181,7 @@ function preparePages(
       // gstack-gbrain-sync's code-import gate: never bypass a set policy.
       const broken = remotes.find((r) => {
         const v = verdicts.get(r);
-        return !v || v.error !== undefined;
+        return !v || v.error !== undefined || POLICY_UNREADABLE.has(r);
       });
       if (broken) {
         const kind = verdicts.get(broken)?.error === "spawn-failed"
@@ -1806,6 +2223,7 @@ function preparePages(
   // whole batch every run (#2724: 887 staged → 0 ingested). Disambiguate
   // before staging, consulting state so assignments hold across runs.
   disambiguateSlugs(finalPrepared, state);
+  if (!policyError) reportSecretsLeftOut(finalPrepared, state, storedPages);
   ctx.scope.sessions_selected = finalPrepared.filter((p) => p.type === "transcript").length;
 
   // Derived from the FINAL set: partial counts must describe pages that are
@@ -1873,6 +2291,42 @@ function makePersistentTranscriptDir(): string {
 }
 
 /**
+ * Copies of pages that earlier runs left under ~/.gstack/transcripts/ are pushed
+ * with the next ones, so each is read once and loses the lines a new page would
+ * lose. One run spends at most KEY_RECHECK_MS on it; the rest follows.
+ */
+function cleanStagedCopies(state: IngestState): void {
+  const root = join(GSTACK_HOME, "transcripts");
+  const seen = state.staged_copies?.key_check === KEY_CHECK_VERSION ? state.staged_copies : { key_check: KEY_CHECK_VERSION, after: "" };
+  if (seen.done) return;
+  state.staged_copies = seen;
+  const until = Date.now() + KEY_RECHECK_MS;
+  let changed = 0;
+  for (const path of existsSync(root) ? walkMarkdown(root).sort() : []) {
+    const name = relative(root, path);
+    if (!name.startsWith("run-") || name <= seen.after) continue;
+    if (Date.now() >= until) {
+      reportPage(`some older page copies in ${root} still have to be checked for passwords and keys; the next runs do that.`);
+      break;
+    }
+    try {
+      const checked = lstatSync(path).isFile() ? leaveOutSecrets(readFileSync(path, "utf-8")) : { leftOut: 0, text: "" };
+      if (!checked) throw new Error("its text could not be read");
+      if (checked.leftOut > 0) {
+        writeFileSync(`${path}.tmp`, checked.text, "utf-8");
+        renameSync(`${path}.tmp`, path);
+        changed++;
+      }
+    } catch (err) {
+      reportPage(`could not check the older page copy ${path} for passwords and keys: ${(err as Error).message}`);
+    }
+    seen.after = name;
+  }
+  if (Date.now() < until) state.staged_copies = { ...seen, done: true };
+  if (changed > 0) reportPage(`took lines that may hold a password or key out of ${changed} older page copies in ${root}. If they were in the brain before, change any password or key in them.`);
+}
+
+/**
  * Detect whether the gbrain MCP is remote-http (Path 4) — and therefore we
  * should NOT call `gbrain import` because we don't want the local PGLite
  * polluted with transcripts (per plan D11).
@@ -1887,22 +2341,8 @@ function makePersistentTranscriptDir(): string {
  */
 let remoteHttpMcpMode: boolean | undefined;
 function isRemoteHttpMcpMode(): boolean {
-  remoteHttpMcpMode ??= readRemoteHttpMcpMode();
+  remoteHttpMcpMode ??= isRemoteHttpBrain();
   return remoteHttpMcpMode;
-}
-
-function readRemoteHttpMcpMode(): boolean {
-  const home = process.env.HOME || homedir();
-  const claudeJsonPath = join(home, ".claude.json");
-  if (!existsSync(claudeJsonPath)) return false;
-  try {
-    const parsed = JSON.parse(readFileSync(claudeJsonPath, "utf-8")) as {
-      mcpServers?: { gbrain?: GbrainMcpEntry };
-    };
-    return classifyGbrainMcpEntry(parsed.mcpServers?.gbrain) === "remote";
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -1929,6 +2369,18 @@ function cleanupStagingDir(dir: string): void {
     rmSync(verdict.canonicalPath ?? dir, { recursive: true, force: true });
   } catch {
     // best-effort
+  }
+}
+
+/** Take a saved stage out of the resume path. It is moved, never deleted: it can be the last copy of a session. */
+function setAsideStage(dir: string): void {
+  if (!checkOwnedStagingDir(dir, GSTACK_HOME).ok) return;
+  const kept = join(GSTACK_HOME, `kept-${basename(dir).replace(/^\.+/, "")}`);
+  try {
+    renameSync(dir, kept);
+    reportPage(`kept the pages of an interrupted import in ${kept}; nothing sends them, and you can delete them if you don't need them`);
+  } catch (err) {
+    console.error(`[memory-ingest] could not move ${dir} aside, so it stays there: ${(err as Error).message}`);
   }
 }
 
@@ -2052,8 +2504,8 @@ function failedOnUnknownIncludeGitignored(status: number | null, stderr: string)
 async function runGbrainImport(
   stagingDir: string,
   timeoutMs: number,
-  sourceId: string | null = null,
-): Promise<{ status: number | null; stdout: string; stderr: string; timedOut: boolean }> {
+  sourceId: string,
+): Promise<{ status: number | null; stdout: string; stderr: string; timedOut: boolean; notSent?: boolean }> {
   const first = await runGbrainImportOnce(stagingDir, timeoutMs, true, sourceId);
   if (failedOnUnknownIncludeGitignored(first.status, first.stderr)) {
     // Older gbrain: retry without the flag. If .gitignore then hides the
@@ -2071,12 +2523,17 @@ async function runGbrainImport(
   return first;
 }
 
+/** The brain this run chose its pages for. */
+let runBrain: BrainTrust | undefined;
+/** This run resumes saved pages that were not matched to its own sessions, because no repository policy was set. */
+let resumedUnmatched = false;
+
 function runGbrainImportOnce(
   stagingDir: string,
   timeoutMs: number,
   includeGitignored: boolean,
-  sourceId: string | null,
-): Promise<{ status: number | null; stdout: string; stderr: string; timedOut: boolean }> {
+  sourceId: string,
+): Promise<{ status: number | null; stdout: string; stderr: string; timedOut: boolean; notSent?: boolean }> {
   installSignalForwarder();
   return new Promise((resolve) => {
     // Seed DATABASE_URL from gbrain's own config so this stage works
@@ -2114,13 +2571,38 @@ function runGbrainImportOnce(
         ? `${ceiling}${delimiter}${process.env.GIT_CEILING_DIRECTORIES}`
         : ceiling,
     };
+    // Asked again here: the walk and the secret scan can take minutes, and a policy or the brain can change meanwhile.
+    // Saved pages were matched to this run's sessions only if a policy was set when the run began.
+    const policy = pagePolicy(originsOf);
+    if ((resumedUnmatched && hasRepoPolicyStore()) || stagedPages(stagingDir, (text) => policy(text) !== null || (!!runBrain && keptFromBrain(text, runBrain)))) {
+      resolve({ status: 1, stdout: "", stderr: "nothing was sent: a repository policy changed during this run, or can't be read. Run it again", timedOut: false, notSent: true });
+      return;
+    }
+    // The brain comes last, so nothing slow runs between this answer and the import.
+    if (stagedPages(stagingDir, noRepository)) {
+      const shared = runBrain?.id !== "local" && sharedSource(sourceId);
+      if (shared) {
+        resolve({ status: 1, stdout: "", stderr: `nothing was sent: ${shared}`, timedOut: false, notSent: true });
+        return;
+      }
+      // The import gets the address checked here, even if the config changes before gbrain starts.
+      const used = buildGbrainEnv({ baseEnv });
+      const url = used.GBRAIN_DATABASE_URL?.trim() || used.DATABASE_URL?.trim();
+      if (url) baseEnv.GBRAIN_DATABASE_URL = url;
+      const trust = brainTrust(baseEnv);
+      if (!trust.personal || trust.id !== runBrain?.id || !isolated(trust, sourceId)) {
+        resolve({ status: 1, stdout: "", stderr: "nothing was sent: the brain changed during this run. Run it again to use the new one", timedOut: false, notSent: true });
+        return;
+      }
+    }
     const child = spawnGbrainAsync(
       [
         "import",
         stagingDir,
         "--no-embed",
         ...(includeGitignored ? ["--include-gitignored"] : []),
-        ...(sourceId ? ["--source-id", sourceId] : []),
+        "--source-id",
+        sourceId,
         "--json",
       ],
       { baseEnv },
@@ -2175,12 +2657,20 @@ async function ingestPassScoped(args: CliArgs, state: IngestState, scope: Transc
   const t0 = Date.now();
   const ctx = makeWalkContext(args, state, scope);
   const remoteHttpMode = isRemoteHttpMcpMode();
+  const trust = (runBrain = brainTrust(process.env, remoteHttpMode));
   const resumeDir = process.env.GSTACK_INGEST_RESUME_DIR;
-  const resuming = !args.noWrite && !remoteHttpMode
+  const resumable = !args.noWrite && !remoteHttpMode
     && typeof resumeDir === "string"
     && resumeDir.length > 0
     && existsSync(resumeDir)
     && checkOwnedStagingDir(resumeDir, GSTACK_HOME).ok;
+  // Pages staged while the brain was the user's own are not resumed into one that is not.
+  // Neither are pages staged before the key check existed that hold a password or key, or end where the limit cut them.
+  // Nor are pages staged for no named source, or for a code project: gbrain may already have put some there.
+  const stagedFor = resumable ? stagedSource(resumeDir) : null;
+  const wrongBrain = resumable && (stagedFor === null || recordedInCode(stagedFor) || stagedPages(resumeDir, (text, name) => leaveOutSecrets(`${name}\n${text}`)?.leftOut !== 0 || (text.length >= ARTIFACT_BODY_MAX_CHARS && !/\s$/.test(text)) || keptFromBrain(text, trust) || (noRepository(text) && !isolated(trust, stagedFor))));
+  if (wrongBrain) setAsideStage(resumeDir);
+  const resuming = resumable && !wrongBrain;
 
   // Phase 1: prepare (parse + render frontmatter + secret-scan + filter).
   const prep = preparePages(args, ctx, state, args.scanSecrets && !resuming);
@@ -2293,7 +2783,7 @@ async function ingestPassScoped(args: CliArgs, state: IngestState, scope: Transc
   // trust GSTACK_INGEST_RESUME_DIR just because it exists — a stale/poisoned env
   // could make us `gbrain import` (and later clean up) an arbitrary directory.
   // Prove ownership here too, independently of the orchestrator's decideResume.
-  if (!remoteHttpMode && resumeDir && resumeDir.length > 0 && !resuming) {
+  if (!remoteHttpMode && resumeDir && resumeDir.length > 0 && !resumable) {
     console.error(
       `[memory-ingest] ignoring GSTACK_INGEST_RESUME_DIR="${resumeDir}" — not a proven staging dir (#1802); staging fresh.`,
     );
@@ -2308,22 +2798,26 @@ async function ingestPassScoped(args: CliArgs, state: IngestState, scope: Transc
     kept_local: 0,
   };
 
-  // A4: unattributed transcripts stay on this machine when the brain is
-  // remote, and never enter the publishable remote-http staging.
-  const remoteBrain = brainIsRemote(remoteHttpMode);
-  const keptLocal = remoteBrain ? prep.prepared.filter(isUnattributed) : [];
-  if (keptLocal.length > 0) {
-    reportPage(
-      `kept ${keptLocal.length} unattributed transcript(s) on this machine: the brain is remote (Postgres or HTTP), ` +
-        `and unattributed pages go only to the machine-local source ${UNATTRIBUTED_SOURCE_ID}.`,
-    );
+  // A4: unattributed transcripts stay on this machine, out of the publishable
+  // remote-http staging too, unless the brain is the user's own.
+  const unattributed = prep.prepared.filter(isUnattributed);
+  const kept = unattributed.filter((p) => keptFromBrain(p.rendered_body, trust));
+  const why = trust.why || "their folder is gone or Git could not read it, so a repository policy you set could apply to them";
+  if (kept.length > 0) reportPage(`kept ${kept.length} unattributed transcript(s) on this machine: ${why}`);
+  const elsewhere = unattributed.filter((p) => !kept.includes(p) && !isolated(trust, targetSource(p, state.sessions[p.source_path])));
+  if (elsewhere.length > 0) {
+    reportPage(`kept ${elsewhere.length} unattributed transcript(s) on this machine: an earlier version of each is in a gbrain source other people may search`);
   }
-  const toImport = keptLocal.length > 0 ? prep.prepared.filter((p) => !isUnattributed(p)) : prep.prepared;
-  base.kept_local = keptLocal.length;
+  const keptLocal = new Set([...kept, ...elsewhere]);
+  const toImport = prep.prepared.filter((p) => !keptLocal.has(p));
+  base.kept_local = keptLocal.size;
+  // An import that fails is tried again by the next run.
+  for (const p of toImport) delete state.sessions[p.source_path]?.key_check_tried;
 
   if (remoteHttpMode) return stageForRemoteBrain(args, toImport, state, base, t0);
 
   const enforceResumePolicy = resuming && hasRepoPolicyStore();
+  resumedUnmatched = resuming && !enforceResumePolicy;
   let resumed: PreStaged | undefined;
   if (resuming) {
     const r = verifyResumeDir(args, prep, resumeDir!, enforceResumePolicy);
@@ -2359,7 +2853,7 @@ async function ingestPassScoped(args: CliArgs, state: IngestState, scope: Transc
   } catch (err) {
     const msg = `EGRESS_RECEIPT_FAILED: ${(err as Error).message} — ingest refused`;
     console.error(`[memory-ingest] ERR: ${msg}`);
-    if (resumed && !args.scanSecrets) cleanupStagingDir(resumed.stagingDir);
+    if (resumed && !args.scanSecrets) setAsideStage(resumed.stagingDir);
     return { ...base, state_untouched: true, written: 0, failed: prep.parseFailed + prep.prepared.length, parse_failed: prep.parseFailed, duration_ms: Date.now() - t0, system_error: msg };
   }
 
@@ -2383,23 +2877,34 @@ async function ingestPassScoped(args: CliArgs, state: IngestState, scope: Transc
   const catalog: { value: SourceCatalog | null } = { value: null };
   for (const batch of resumed ? [{ sourceId: resumed.sourceId, pages: [...resumed.staged.values()] }] : planBatches(toImport, state)) {
     let checkout: string | null = null;
+    if (!batch.sourceId.startsWith("gstack-transcripts")) {
+      const wrongPlace = refuseNoteSource(batch.sourceId, { writesFile: false });
+      if (wrongPlace) {
+        run.systemError ??= `${batch.pages.length} note(s) were not sent: ${wrongPlace}`;
+        run.failed += batch.pages.length;
+        console.error(`[memory-ingest] ERR: ${run.systemError}`);
+        continue;
+      }
+    }
     // A resumed partition (a timeout checkpoint, possibly staged before the
     // source had a checkout) is admitted the same way before it imports.
-    if (batch.sourceId?.startsWith("gstack-transcripts") && batch.pages.length > 0) {
-      const repo = isUnattributed(batch.pages[0]) ? "(no repository)" : batch.pages[0].git_remote!;
-      const admitted = admitTranscriptSource(state, batch.sourceId, repo, catalog);
+    // A saved stage is sent whole, so its files count, not only the pages this run still knows.
+    const isolatedOnly = trust.id !== "local" && (resumed ? stagedPages(resumed.stagingDir, noRepository) : batch.pages.some(isUnattributed));
+    if (batch.sourceId.startsWith("gstack-transcripts") && (batch.pages.length > 0 || isolatedOnly)) {
+      const repo = !batch.pages[0] || isUnattributed(batch.pages[0]) ? "(no repository)" : batch.pages[0].git_remote!;
+      const admitted = admitTranscriptSource(state, batch.sourceId, repo, catalog, isolatedOnly);
       if ("why" in admitted) {
         base.kept_local += batch.pages.length;
-        reportPage(`kept ${batch.pages.length} transcript page(s) for ${repo} on this machine: ${admitted.why}`);
+        reportPage(`kept ${batch.pages.length || "the saved"} transcript page(s) for ${repo} on this machine: ${admitted.why}`);
         // The pages were never stamped, so they are prepared again next run;
         // a resumed stage is dropped rather than resumed into a refusal forever.
-        if (resumed) cleanupStagingDir(resumed.stagingDir);
+        if (resumed) setAsideStage(resumed.stagingDir);
         continue;
       }
       checkout = admitted.checkout;
     }
     await importPartition(run, batch.pages, batch.sourceId, resumed);
-    if (checkout) snapshotTranscriptCheckout(batch.sourceId!, checkout);
+    if (checkout) snapshotTranscriptCheckout(batch.sourceId, checkout);
     // Other sources still import after one source's import fails; only a
     // timeout (whose checkpoint a later import would overwrite) stops the run.
     if (run.stopImports) break;
@@ -2431,7 +2936,7 @@ async function ingestPassScoped(args: CliArgs, state: IngestState, scope: Transc
 
 interface PreStaged {
   stagingDir: string;
-  sourceId: string | null;
+  sourceId: string;
   /** Staged rel path → the prepared page whose rendered body it holds. */
   staged: Map<string, PreparedPage>;
   /** Keep the dir when anything in it did not land (scanned or policy-checked resume). */
@@ -2478,17 +2983,39 @@ interface RunContext {
   stopImports?: boolean;
 }
 
+let codeSourceIds: Map<string, boolean> | undefined;
+
+/** A recorded source that is a code project: gbrain chose it, back when gstack named none. */
+function recordedInCode(id: string): boolean {
+  if (id.startsWith("gstack-transcripts") || id === "remote-http") return false;
+  if (id.startsWith("gstack-code-")) return true;
+  codeSourceIds ??= new Map([...listSources()].map(([row, value]) => [row, isCodeSource({ ...value, id: row })]));
+  return codeSourceIds.get(id) ?? false;
+}
+
 /**
- * The gbrain source a page imports into (A4); null = gbrain's own default
- * routing, which curated artifacts keep. A page's recorded source is sticky:
- * pages stamped before per-repo sources existed ("default") keep going where
- * they went, so a source never gains a duplicate of an older page. New
+ * A note that was saved in a code project is sent again, to the place notes go
+ * now. Its page and file there stay: only the person deletes those, after
+ * reading what lib/note-leaks says.
+ */
+function savedInCode(entry: StateEntry | undefined): boolean {
+  return !!entry && STORED.has(entry.status) && entry.source_id !== noteSource() && !isRemoteHttpMcpMode() && recordedInCode(entry.source_id);
+}
+
+/**
+ * The gbrain source a page imports into (A4), always named. A page's recorded
+ * source is sticky, so a source never gains a duplicate of an older page,
+ * unless it is a code project. Pages stamped before per-repo sources existed
+ * ("default") and curated artifacts go where notes go (lib/note-source). New
  * transcripts go to their originating repository's own transcript source;
  * transcripts with no repository go to the machine-local unattributed source.
  */
-function targetSource(p: PreparedPage, entry: StateEntry | undefined): string | null {
-  if (entry && entry.source_id !== "remote-http") return entry.source_id === LEGACY_SOURCE_ID ? null : entry.source_id;
-  if (p.type !== "transcript") return null;
+function targetSource(p: PreparedPage, entry: StateEntry | undefined): string {
+  if (entry && entry.source_id !== "remote-http") {
+    if (entry.source_id === LEGACY_SOURCE_ID) return noteSource();
+    if (!recordedInCode(entry.source_id)) return entry.source_id;
+  }
+  if (p.type !== "transcript") return noteSource();
   return isUnattributed(p) ? UNATTRIBUTED_SOURCE_ID : transcriptSourceId(p.git_remote!);
 }
 
@@ -2496,31 +3023,29 @@ function isUnattributed(p: PreparedPage): boolean {
   return p.type === "transcript" && (!p.git_remote || p.git_remote === "_unattributed");
 }
 
+/** A session with no repository enters a remote brain only through its own source, which no other search includes. */
+function isolated(trust: BrainTrust, sourceId: string | null): boolean {
+  return trust.id === "local" || sourceId === UNATTRIBUTED_SOURCE_ID;
+}
+
+/** The gbrain source a staging directory was made for; null = made before every import named one. */
+function stagedSource(stagingDir: string): string | null {
+  return basename(stagingDir).match(/-src-([a-z0-9-]+)$/)?.[1] ?? null;
+}
+
+/** Read from the pages themselves: a page can keep the path of a repository it no longer resolves to. */
+function stagedPages(stagingDir: string, holds: (text: string, name: string) => boolean): boolean {
+  return walkMarkdown(stagingDir).some((path) => holds(readFileSync(path, "utf-8"), relative(stagingDir, path)));
+}
+
 /** Per-repository transcript source id: gbrain-valid, stable per canonical remote. */
 export function transcriptSourceId(remote: string): string {
   return constrainSourceId("gstack-transcripts", remote);
 }
 
-/**
- * The brain is remote when gbrain's config names a database URL (Postgres or
- * Supabase) or a remote MCP, or the agent host talks to a remote-HTTP brain.
- * Unattributed transcripts never leave the machine (A4).
- */
-function brainIsRemote(remoteHttpMode: boolean): boolean {
-  if (remoteHttpMode) return true;
-  const configDir = gbrainConfigDir();
-  if (!configDir) return false;
-  try {
-    const cfg = JSON.parse(readFileSync(join(configDir, "config.json"), "utf-8"));
-    return (typeof cfg?.database_url === "string" && cfg.database_url.trim() !== "" && cfg.engine !== "pglite") || !!cfg?.remote_mcp;
-  } catch {
-    return false;
-  }
-}
-
 /** Pages grouped by the gbrain source they import into, in first-seen order. */
-function planBatches(pages: PreparedPage[], state: IngestState): Array<{ sourceId: string | null; pages: PreparedPage[] }> {
-  const groups = new Map<string | null, PreparedPage[]>();
+function planBatches(pages: PreparedPage[], state: IngestState): Array<{ sourceId: string; pages: PreparedPage[] }> {
+  const groups = new Map<string, PreparedPage[]>();
   for (const p of pages) {
     const id = targetSource(p, state.sessions[p.source_path]);
     if (!groups.has(id)) groups.set(id, []);
@@ -2566,24 +3091,29 @@ export function transcriptCheckoutPath(id: string, root = TRANSCRIPT_CHECKOUTS_D
 
 /** What gstack knows about gbrain's sources, read once per run. */
 interface SourceCatalog {
-  rows: Map<string, { local_path?: string | null; page_count?: number }>;
+  rows: Map<string, { local_path?: string | null; page_count?: number; federated?: boolean }>;
   managed: boolean;
   hostId: string | null;
   bindings: Map<string, { owner_host_id?: string | null; local_path?: string | null; relative_path?: string; state?: string }>;
 }
 
+function gbrainJson(args: string[]): any {
+  const r = spawnGbrain(args, { timeout: 30_000 });
+  try {
+    return r.status === 0 ? JSON.parse(r.stdout || "null") : null;
+  } catch {
+    return null;
+  }
+}
+
+function listSources(): SourceCatalog["rows"] {
+  return new Map(parseSourcesList(gbrainJson(["sources", "list", "--json"])).filter((row) => typeof row.id === "string").map((row) => [row.id!, row as any]));
+}
+
 function readSourceCatalog(): SourceCatalog {
-  const json = (args: string[]): any => {
-    const r = spawnGbrain(args, { timeout: 30_000 });
-    try {
-      return r.status === 0 ? JSON.parse(r.stdout || "null") : null;
-    } catch {
-      return null;
-    }
-  };
-  const rows = new Map(parseSourcesList(json(["sources", "list", "--json"])).filter((row) => typeof row.id === "string").map((row) => [row.id!, row as any]));
+  const rows = listSources();
   // gbrain before 0.60 has no writer status: it is never managed.
-  const status = json(["sources", "writer", "status", "--json"]);
+  const status = gbrainJson(["sources", "writer", "status", "--json"]);
   const managed = status?.mode === "managed" || (status?.mode === undefined && status?.enabled === true);
   const bindings = new Map<string, any>((Array.isArray(status?.bindings) ? status.bindings : []).map((b: any) => [b.source_id, b]));
   return { rows, managed, hostId: status?.local_host_id ?? status?.host_id ?? null, bindings };
@@ -2631,13 +3161,38 @@ function prepareTranscriptCheckout(dir: string): string | null {
   }
 }
 
+/** Why sessions with no repository must stay out of a gbrain source, or null. Only a source gbrain says no other search includes may get them. */
+function sharedSource(id: string, row = listSources().get(id)): string | null {
+  if (!row) return `gbrain did not list source ${id}, so gstack can't tell whether other people's searches include it. Check with: gbrain sources list`;
+  return row.federated === false ? null : `gbrain source ${id} is included in searches of other sources, so other people may see it. Exclude it with: gbrain sources unfederate ${id}`;
+}
+
+/** Bind a transcript source; for sessions with no repository, only one gbrain says is private. */
+function admitTranscriptSource(
+  state: IngestState,
+  id: string,
+  repo: string,
+  catalog: { value: SourceCatalog | null },
+  isolatedOnly: boolean,
+): { checkout: string | null } | { why: string } {
+  if (!isolatedOnly) return bindTranscriptSource(state, id, repo, catalog);
+  const before = (catalog.value ??= readSourceCatalog()).rows.get(id);
+  const shared = before && sharedSource(id, before);
+  if (shared) return { why: shared };
+  const bound = bindTranscriptSource(state, id, repo, catalog);
+  if ("why" in bound) return bound;
+  // Asked again once it is bound: registering an existing source keeps its setting, and it can change during the run.
+  const why = sharedSource(id);
+  return why ? { why } : bound;
+}
+
 /**
  * Make a transcript source usable before an import into it: register it, and
  * on a managed brain bind it to its own checkout (migrating a path-less source
  * gstack registered earlier). Returns the bound checkout (null when the brain
  * needs none), or why the partition must stay on this machine.
  */
-function admitTranscriptSource(
+function bindTranscriptSource(
   state: IngestState,
   id: string,
   repo: string,
@@ -2659,7 +3214,7 @@ function admitTranscriptSource(
       if (add.status !== 0) {
         return { why: `could not register gbrain source ${id} (${gbrainError(add)}). They import once the source can be registered (upgrade gbrain with gstack-gbrain-install)` };
       }
-      c.rows.set(id, { local_path: null, page_count: 0 });
+      c.rows.set(id, { local_path: null, page_count: 0, federated: false });
     }
     registered();
     return { checkout: null };
@@ -2792,6 +3347,7 @@ function stampEntry(run: RunContext, p: PreparedPage, next: Pick<StateEntry, "st
     page_slug: p.page_slug,
     ...(p.partial ? { partial: true } : {}),
     content_sha256: p.content_sha256,
+    ...(next.status === "quarantined" ? {} : { key_check: KEY_CHECK_VERSION }),
     ...next,
   });
   if (run.state.batch_refusals) delete run.state.batch_refusals[p.source_path];
@@ -2817,7 +3373,7 @@ type BatchOutcome = { kind: "ok" } | { kind: "error" } | { kind: "refused"; page
  * attribute to a page) is retried by later runs; after BISECT_AFTER_REFUSALS
  * refusals it is split in halves to isolate the page that poisons it.
  */
-async function importPartition(run: RunContext, pages: PreparedPage[], sourceId: string | null, pre?: PreStaged): Promise<void> {
+async function importPartition(run: RunContext, pages: PreparedPage[], sourceId: string, pre?: PreStaged): Promise<void> {
   const outcome = await importAndApply(run, pages, sourceId, pre);
   if (outcome.kind !== "refused") return;
   const refusals = 1 + Math.max(0, ...outcome.pages.map((p) => run.state.batch_refusals?.[p.source_path] ?? 0));
@@ -2834,11 +3390,14 @@ async function importPartition(run: RunContext, pages: PreparedPage[], sourceId:
   console.error(`[memory-ingest] ERR: ${run.systemError}`);
 }
 
-async function isolatePoisonPage(run: RunContext, group: PreparedPage[], sourceId: string | null, reason: string): Promise<void> {
+async function isolatePoisonPage(run: RunContext, group: PreparedPage[], sourceId: string, reason: string): Promise<void> {
   if (group.length === 1) {
     const p = group[0];
-    if (stampEntry(run, p, { status: "quarantined", source_id: sourceId ?? LEGACY_SOURCE_ID, reason: `refused alone: ${reason}` })) run.quarantined++;
+    const before = run.state.sessions[p.source_path];
+    const olderPage = p.left_out > 0 && storedUnchecked(before) ? before.source_id : null;
+    if (stampEntry(run, p, { status: "quarantined", source_id: sourceId, reason: `refused alone: ${reason}` })) run.quarantined++;
     reportPage(`quarantined ${p.page_slug} (${p.source_path}): gbrain refuses every batch that contains it (${reason}). It is retried when the source file changes.`);
+    if (olderPage) reportOlderPage(p.page_slug, olderPage);
     return;
   }
   const mid = Math.ceil(group.length / 2);
@@ -2858,14 +3417,14 @@ async function isolatePoisonPage(run: RunContext, group: PreparedPage[], sourceI
 }
 
 /** Stage, import and apply named failures and landings; a whole-batch refusal is returned to the caller. */
-async function importAndApply(run: RunContext, pages: PreparedPage[], sourceId: string | null, pre?: PreStaged): Promise<BatchOutcome> {
+async function importAndApply(run: RunContext, pages: PreparedPage[], sourceId: string, pre?: PreStaged): Promise<BatchOutcome> {
   const { args } = run;
   const r = await importBatch(args, pages, sourceId, pre);
   run.failed += r.stageErrors;
   if (r.systemError) {
     // A source removed outside gstack: forget the cached registration so the
     // next run registers it again.
-    if (sourceId && run.state.sources?.[sourceId] && /source/i.test(r.systemError) && /not found|unknown|does not exist/i.test(r.systemError)) {
+    if (run.state.sources?.[sourceId] && /source/i.test(r.systemError) && /not found|unknown|does not exist/i.test(r.systemError)) {
       delete run.state.sources[sourceId];
     }
     run.systemError ??= r.systemError;
@@ -2875,7 +3434,13 @@ async function importAndApply(run: RunContext, pages: PreparedPage[], sourceId: 
   }
   const report = r.report!;
   const verdict = r.verdict!;
-  const recordedSource = report.source_id ?? sourceId ?? LEGACY_SOURCE_ID;
+  const recordedSource = report.source_id ?? sourceId;
+  if (recordedSource !== sourceId) {
+    run.systemError ??= `gbrain put ${r.staged.size} note(s) in source ${recordedSource}, although gstack asked for ${sourceId}. Check with: ${CHECK_NOTES}`;
+    run.failed += r.staged.size;
+    console.error(`[memory-ingest] ERR: ${run.systemError}`);
+    return { kind: "error" };
+  }
   if (verdict.refuseAll) return { kind: "refused", pages: [...r.staged.values()], reason: verdict.refuseAll, stagingDir: r.stagingDir };
 
   for (const [rel, error] of verdict.named) {
@@ -2935,8 +3500,8 @@ interface BatchRun {
   systemError?: string;
 }
 
-async function importBatch(args: CliArgs, pages: PreparedPage[], sourceId: string | null, pre?: PreStaged): Promise<BatchRun> {
-  const stagingDir = pre?.stagingDir ?? makeStagingDir(sourceId ? `-src-${sourceId}` : "");
+async function importBatch(args: CliArgs, pages: PreparedPage[], sourceId: string, pre?: PreStaged): Promise<BatchRun> {
+  const stagingDir = pre?.stagingDir ?? makeStagingDir(`-src-${sourceId}`);
   // Register staging dir with the signal forwarder so SIGTERM/SIGINT can
   // either preserve (when gbrain checkpointed it) or synchronously clean up.
   _activeStagingDir = stagingDir;
@@ -2970,6 +3535,7 @@ async function importBatch(args: CliArgs, pages: PreparedPage[], sourceId: strin
     }
 
     const importResult = await runGbrainImport(stagingDir, resolveImportTimeoutMs(), sourceId);
+    if (pre && importResult.notSent) preserveStaging = true; // it may be the last copy of a session
     const stdout = importResult.stdout || "";
     const stderr = importResult.stderr || "";
     const report = parseImportReport(stdout);
@@ -3022,11 +3588,16 @@ async function importBatch(args: CliArgs, pages: PreparedPage[], sourceId: strin
  */
 function stageForRemoteBrain(
   args: CliArgs,
-  pages: PreparedPage[],
+  prepared: PreparedPage[],
   state: IngestState,
   base: Omit<BulkResult, "written" | "failed" | "duration_ms">,
   t0: number,
 ): BulkResult {
+  // Asked again here: the walk and the secret scan can take minutes, and a policy can change meanwhile.
+  const policy = pagePolicy(originsOf);
+  const pages = prepared.filter((p) => policy(p.rendered_body) === null);
+  const held = prepared.length - pages.length;
+  if (held > 0) reportPage(`kept ${held} transcript(s) on this machine: a repository policy changed during this run, or can't be read`);
   const dir = makePersistentTranscriptDir();
   const staging = writeStaged(pages, dir, args.scanSecrets);
   if (!args.quiet) {
@@ -3054,6 +3625,7 @@ function stageForRemoteBrain(
       status: "staged",
       source_id: "remote-http",
       content_sha256: p.content_sha256,
+      key_check: KEY_CHECK_VERSION,
       ingested_at: nowIso,
     });
     written++;
@@ -3063,7 +3635,7 @@ function stageForRemoteBrain(
   if (!args.quiet) {
     console.error(`[memory-ingest] persisted ${written} pages to ${dir} (brain admin will index on next pull)`);
   }
-  return { ...base, written, failed: staging.errors.length, duration_ms: Date.now() - t0 };
+  return { ...base, kept_local: (base.kept_local ?? 0) + held, written, failed: staging.errors.length, duration_ms: Date.now() - t0 };
 }
 
 /**
@@ -3130,10 +3702,9 @@ function verifyResumeDir(
     console.error(`[memory-ingest] ERR: ${msg}`);
     return { error: msg, scannerFailed };
   }
-  const m = basename(stagingDir).match(/-src-([a-z0-9-]+)$/);
   return {
     stagingDir,
-    sourceId: m ? m[1] : null,
+    sourceId: stagedSource(stagingDir)!,
     staged,
     preserveOnShortfall: strict,
     // gbrain's count covers every saved page, not only the ones still mapped.
@@ -3346,6 +3917,7 @@ async function runLocked(args: CliArgs): Promise<number> {
     return save() ? 0 : 1;
   }
 
+  if (!args.noWrite) cleanStagedCopies(state);
   const t0 = Date.now();
   const result = await ingestPass(args, state);
   // /sync-gbrain reads the counts here: per-page failures exit 0 (#4417).

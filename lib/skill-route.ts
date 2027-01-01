@@ -33,22 +33,20 @@ const MAX_TRIGGER_CHARS = 200;
 const TRACE_MAX_BYTES = 1024 * 1024;
 const FAILURE_SESSIONS_KEPT = 64;
 
-export type SwitchName = 'skill_routing' | 'skill_contracts' | 'destructive_guard' | 'ceo_review_gate' | 'autoplan_gate';
+export type SwitchName = 'skill_routing' | 'skill_contracts' | 'destructive_guard' | 'ceo_review_gate';
 export const SWITCH_ENV: Record<SwitchName, string> = {
   skill_routing: 'GSTACK_SKILL_ROUTING',
   skill_contracts: 'GSTACK_SKILL_CONTRACTS',
   destructive_guard: 'GSTACK_DESTRUCTIVE_GUARD',
   ceo_review_gate: 'GSTACK_CEO_REVIEW_GATE',
-  autoplan_gate: 'GSTACK_AUTOPLAN_GATE',
 };
 
 /** Each switch's one default. setup, gstack-config and gstack-skill-route read it through `gstack-skill-route --default <switch>`; the hooks read it here. */
-export const SWITCH_DEFAULT: Record<SwitchName, 'on' | 'off'> = {
+export const SWITCH_DEFAULT: Record<Exclude<SwitchName, 'destructive_guard'>, 'on' | 'off'> & { destructive_guard: 'on' | 'off' | 'wipes' } = {
   skill_routing: 'off',
   skill_contracts: 'off',
-  destructive_guard: 'on',
+  destructive_guard: 'wipes',
   ceo_review_gate: 'off',
-  autoplan_gate: 'off',
 };
 
 export function normalizeSwitch(raw: string | null | undefined): 'on' | 'off' | null {
@@ -57,6 +55,8 @@ export function normalizeSwitch(raw: string | null | undefined): 'on' | 'off' | 
   if (['off', 'no', 'n', 'false', '0', 'skip'].includes(v)) return 'off';
   return null;
 }
+
+const isWipes = (raw: string | null | undefined): boolean => String(raw ?? '').trim().toLowerCase() === 'wipes';
 
 export interface SwitchReading { on: boolean; source: string; invalid?: string }
 
@@ -76,9 +76,10 @@ function configUnreadable(env: NodeJS.ProcessEnv): boolean {
  * default, as setup does. An unreadable config is off whatever the default: it may hold an off the person set.
  */
 export function readSkillSwitch(name: SwitchName, env: NodeJS.ProcessEnv = process.env): SwitchReading {
-  const fallback = SWITCH_DEFAULT[name] === 'on';
+  const fallback = SWITCH_DEFAULT[name] !== 'off';
   const envName = SWITCH_ENV[name];
   const raw = env[envName];
+  if (name === 'destructive_guard' && isWipes(raw || readConfigKey(name, env))) return { on: true, source: raw ? `env ${envName}` : `config ${name}` };
   if (raw !== undefined && raw !== '') {
     const v = normalizeSwitch(raw);
     return v ? { on: v === 'on', source: `env ${envName}` } : { on: fallback, source: `env ${envName}`, invalid: raw };
@@ -87,6 +88,18 @@ export function readSkillSwitch(name: SwitchName, env: NodeJS.ProcessEnv = proce
   if (cfg === null) return configUnreadable(env) ? { on: false, source: 'config unreadable' } : { on: fallback, source: 'default' };
   const v = normalizeSwitch(cfg);
   return v ? { on: v === 'on', source: `config ${name}` } : { on: fallback, source: `config ${name}`, invalid: cfg };
+}
+
+/**
+ * What the every-session destructive-command check refuses: every command /careful names ('on'), or only a wipe of a
+ * disk, the home folder, or a system or personal folder ('wipes', the default). An unrecognized value takes the
+ * default; a config.yaml that cannot be read counts as 'off', since the person may have turned it off there.
+ */
+export function readGuardMode(env: NodeJS.ProcessEnv = process.env): 'on' | 'off' | 'wipes' {
+  const sw = readSkillSwitch('destructive_guard', env);
+  if (!sw.on) return 'off';
+  const raw = env[SWITCH_ENV.destructive_guard] || readConfigKey('destructive_guard', env);
+  return normalizeSwitch(raw) === 'on' ? 'on' : 'wipes';
 }
 
 /** The host a skill hook runs under: codex when its Codex wrapper (hosts/codex/hooks) set GSTACK_HOOK_HOST, else Claude Code. */
@@ -349,8 +362,9 @@ const HR_LINE = /^ {0,3}(?:---+|===+|\*\*\*+)\s*$/;
 const DIFF_START = /^(?:diff --git |@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)/;
 const DIFF_BODY = /^(?:diff --git |index [0-9a-f]+\.\.[0-9a-f]+|old mode |new mode |deleted file |new file |similarity index |rename (?:from|to) |Binary files |--- |\+\+\+ |@@ -\d|[+\- \\])/;
 const DIFF_RESUME = /^(?:diff --git |Index: \S|index [0-9a-f]+\.\.[0-9a-f]+|old mode |new mode |deleted file |new file |similarity index |rename (?:from|to) |Binary files |--- |\+\+\+ |@@ -\d|[+\\]|-(?! ))/;
-const GIT_COMMIT_START = /^commit [0-9a-f]{7,40}\b/;
-const GIT_ONELINE = /^[0-9a-f]{7,40}\s+\S/;
+const GIT_COMMIT_START = /^commit (?:[0-9a-f]{7,40}|[0-9a-f]{64})\b/;
+// A 64-hex id takes one space: sha256sum prints a digest, then two spaces or a space and an asterisk.
+const GIT_ONELINE = /^(?:[0-9a-f]{7,40}\s+|[0-9a-f]{64} (?!\*))\S/;
 const CONVENTIONAL_COMMIT = /^(?:fix|feat|chore|refactor|perf|test|docs|ci|build|style|revert|bugfix|hotfix)(?:\([^)\n]{1,80}\))?!?:\s+\S/i;
 const EXPLICIT_PR_LABEL = /^(?:(?:pr|pull\s+request)\s*(?:#\d+\s*[:\u2014\u2013-]|\b(?:title|subject|body|description|summary|diff|changes|context|metadata|details|info)\b\s*:)|commit\s+(?:title|subject|message|diff)\s*:)/i;
 const EXPLICIT_PR_HEADING = /^(?:(?:pr|pull\s+request)(?:\s+#\d+|\s+(?:title|subject|body|description|summary|diff|changes|context|metadata|details|info))?|commit\s+(?:title|subject|message)|diff)\s*:?$/i;
@@ -452,7 +466,7 @@ function consumeTagLine(
  * checks (trigger scoring, FIX_WORD, and defect detection for /review) read the user's own request rather than pasted material.
  * Runs in strict linear time while staying CommonMark code-fence aware.
  */
-function stripPastedContent(prompt: string): string {
+export function stripPastedContent(prompt: string): string {
   const lines = prompt.split('\n');
   const remainingCloses = new Map<string, number>();
   const nextNonBlank = new Array<number>(lines.length).fill(-1);
@@ -785,7 +799,7 @@ function bestWindowMatch(clauses: string[][], content: string[], span: number): 
 /** Read-only review/inspection skills win score ties over edit-making skills such as /build-check. */
 const READ_ONLY_SKILLS = new Set([
   'review', 'plan-ceo-review', 'plan-eng-review', 'plan-design-review',
-  'plan-devex-review', 'design-review', 'devex-review', 'qa-only',
+  'plan-devex-review', 'devex-review',
 ]);
 const isReadOnlySkill = (c: RouteCandidate) => c.gstack && READ_ONLY_SKILLS.has(baseName(c.skill));
 
@@ -838,7 +852,7 @@ export function scorePrompt(prompt: string, skills: InstalledSkill[]): RouteCand
  * installed skill that lists triggers routes too (GST-3123): no host but gstack reads `triggers:`, so a skill
  * that writes them is asking gstack to route it.
  */
-export const ROUTED_SKILLS = ['review', 'qa', 'build-check', 'digital-twin'];
+export const ROUTED_SKILLS = ['review', 'build-check', 'digital-twin'];
 const isRouted = (s: InstalledSkill) => !isGstackSkill(s) || ROUTED_SKILLS.includes(baseName(s.name));
 
 /**
@@ -1271,9 +1285,9 @@ function asksForWork(window: string, trigger: string, threshold = ROUTE_THRESHOL
 /**
  * A prompt that already names a command is never routed: `/` on both hosts, and Codex's `$skill` mention there. Nor is a message
  * another agent or session sent (promptKind): it reports work, and asks the person's session for nothing. Another installed
- * skill's trigger that claims bug reports (claimsBugReports) routes nothing. A report of a defect is not a request to find bugs, so /review and /qa are not named for it unless it holds one of their triggers'
+ * skill's trigger that claims bug reports (claimsBugReports) routes nothing. A report of a defect is not a request to find bugs, so /review is not named for it unless it holds one of its triggers'
  * words in order and never asks for a fix (holdsWords: "review my PR, the login page is broken") (GSTA-759: three long reports
- * that said "test the site" or "find" and "broken" went to /qa); "test the site and fix what you find" reports no defect. Any
+ * went to a testing skill). Any
  * other prompt goes to the skills whose triggers reach the threshold. All of this reads the prompt's prose, never its Markdown
  * code (splitCode), except that an exception name in code reports a bug.
  */
@@ -1290,9 +1304,9 @@ export function routePrompt(prompt: string, skills: InstalledSkill[], threshold 
   const window = promptWindow(parts.prose);
   const userAsksFix = words(window.replace(DESCRIPTIVE_FIX, ' ')).some(w => FIX_WORD.test(w));
   const asks = () => !userAsksFix
-    && routed.some(s => isGstackSkill(s) && ['review', 'qa'].includes(baseName(s.name)) && s.triggers.some(t => holdsWords(window, t)));
+    && routed.some(s => isGstackSkill(s) && baseName(s.name) === 'review' && s.triggers.some(t => holdsWords(window, t)));
   const defect = reportSigns(parts.request, parts).defect || (userAsksFix && reportSigns(unwrapped).defect);
-  const findsOnly = (c: RouteCandidate) => !asks() && defect && c.gstack && ['review', 'qa'].includes(baseName(c.skill));
+  const findsOnly = (c: RouteCandidate) => !asks() && defect && c.gstack && baseName(c.skill) === 'review';
   const reported = bugReport(parts.request);
   const longPrompt = parts.prose.length > PROMPT_HEAD_CHARS;
   const rawClauses = window.split(CLAUSE_BREAK).map(raw => lowered(raw).trim()).filter(Boolean);
@@ -1414,7 +1428,7 @@ export function readStdinBounded(capBytes: number, ms: number, stream: NodeJS.Re
   });
 }
 
-export type TraceHook = 'skill-route' | 'skill-contract' | 'ceo-review-gate' | 'autoplan-gate';
+export type TraceHook = 'skill-route' | 'skill-contract' | 'ceo-review-gate';
 
 export function traceLogPath(hook: TraceHook, env: NodeJS.ProcessEnv = process.env): string {
   return path.join(resolveStateRoot(env), 'hooks', `${hook}.log`);

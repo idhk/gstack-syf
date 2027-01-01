@@ -82,6 +82,27 @@ describe('gstack-browser-ensure in a runtime root without package.json', () => {
     .flatMap(e => e.isDirectory() ? walkFiles(path.join(dir, e.name)) : [path.join(dir, e.name)]);
   const unavailable = (root: string) => `BROWSER_UNAVAILABLE playwright is not installed under ${root}/node_modules`;
 
+  for (const engine of ['node', 'bun'] as const) {
+    test(`--run-with prints a ${engine} command that runs a Playwright script from outside the checkout`, () => {
+      const f = runtime("Garry's gstack");
+      f.point(`${f.checkout}\n`);
+      write(path.join(f.checkout, 'node_modules/playwright/package.json'), '{"name":"playwright","main":"index.js"}');
+      const script = path.join(f.base, 'my flows/flow.cjs');
+      write(script, 'require("playwright").chromium.launch().then(b => console.log("ran on " + b.version()));');
+      const tools = path.join(f.base, 'tools');
+      fs.mkdirSync(tools);
+      for (const name of ['bash', 'dirname', 'head', 'tail', 'tr', 'grep', 'sed', 'cut', 'uname']) fs.symlinkSync(Bun.which(name)!, path.join(tools, name));
+      fs.symlinkSync(engine === 'bun' ? process.execPath : Bun.which('node')!, path.join(tools, engine));
+      const r = f.run(['--run-with'], { PATH: tools });
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect(lastLine(r.stdout)).toBe(`BROWSER_OK ${engine} 141.1.0`);
+      const command = /^RUN_WITH (.+)$/m.exec(r.stdout)![1];
+      const ran = spawnSync('bash', ['-c', `${command} "$1"`, 'bash', script], { encoding: 'utf8', cwd: f.base, env: { PATH: tools, HOME: f.base }, timeout: 60_000 });
+      expect(ran.stdout, ran.stderr).toBe('ran on 141.1.0\n');
+      expect(f.run([], { PATH: tools }).stdout).not.toContain('RUN_WITH');
+    });
+  }
+
   for (const [label, name, eol] of [
     ['the recorded checkout', 'checkout', '\n'],
     ['a checkout path with spaces', 'gstack checkout', '\n'],
@@ -284,6 +305,17 @@ describe('browse preflight wiring (scripts/resolvers/browse.ts)', () => {
       expect(setup).toContain('if [ -x "$B" ] && "${B%/browse/*}/bin/gstack-browser-ensure"; then');
       expect(setup).toContain('BROWSER_UNAVAILABLE <reason>');
     }
+  });
+
+  test('/design-consultation, where the browser is optional, only looks for Chromium and never downloads it (#5661)', () => {
+    const f = fixture();
+    const browse = path.join(f.root, 'browse/dist/browse');
+    write(browse, '#!/bin/sh\n', 0o755);
+    const block = /```bash\n([\s\S]*?)```/.exec(generateBrowseFallback(ctxFor('claude', 'design-consultation')))![1]!;
+    const check = block.split('\n').filter(l => l.startsWith('[ -x "$B" ] && ')).join('\n');
+    const r = spawnSync('bash', ['-c', `B='${browse}'\n${check}`], { encoding: 'utf8', env: { ...process.env, PATH: `${path.join(f.base, 'stub')}${path.delimiter}${process.env.PATH}`, HOME: f.base, TMPDIR: f.base }, timeout: 60_000 });
+    expect(r.stdout.trim().split('\n').at(-1)).toBe('NEEDS_SETUP');
+    expect(f.calls()).toBe('');
   });
 
   test('the suffix strip resolves the install root for every $B shape', () => {
@@ -641,4 +673,79 @@ function makeElfWithInterp(filePath: string, interp: string) {
     expect(r.stderr).toContain('dnf install');
     expect(lastLine(r.stdout)).not.toContain('()');
   });
+});
+
+describe('gstack-browser-ensure: probe close timeout (issue #5629)', () => {
+  const probe = (() => {
+    const src = fs.readFileSync(path.join(REPO, 'bin/gstack-browser-ensure'), 'utf8');
+    const m = /^PROBE='([^']*)'$/m.exec(src);
+    if (!m) throw new Error('PROBE not found in bin/gstack-browser-ensure');
+    return m[1]!;
+  })();
+
+  function runProbe(kind: 'ok' | 'close-hang' | 'close-reject' | 'launch-hang', extraEnv: Record<string, string> = {}, timeoutMs = 3_000) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-ensure-close-'));
+    const killFile = path.join(dir, 'killed');
+    fs.mkdirSync(path.join(dir, 'node_modules/playwright'), { recursive: true });
+    const closeExpr = kind === 'close-hang' ? 'new Promise(() => {})'
+      : kind === 'close-reject' ? 'Promise.reject(new Error("mock close boom"))'
+      : 'Promise.resolve()';
+    fs.writeFileSync(path.join(dir, 'node_modules/playwright/index.js'), [
+      'const fs = require("fs");',
+      'module.exports = { chromium: { launch: async () => {',
+      `  if (${JSON.stringify(kind)} === "launch-hang") return new Promise(() => {});`,
+      '  return {',
+      '    version: () => "141.0.0",',
+      '    newPage: async () => ({ setContent: async () => {}, textContent: async () => "ok", title: async () => "gstack smoke test" }),',
+      `    process: () => ({ kill: (sig) => fs.writeFileSync(${JSON.stringify(killFile)}, String(sig)) }),`,
+      `    close: () => ${closeExpr},`,
+      '  };',
+      '} } };',
+    ].join('\n'));
+    const t0 = Date.now();
+    const r = spawnSync(process.execPath, ['-e', probe], {
+      cwd: dir,
+      encoding: 'utf8',
+      timeout: timeoutMs,
+      env: { PATH: process.env.PATH ?? '', HOME: dir, TMPDIR: dir, ...extraEnv },
+    });
+    const elapsedMs = Date.now() - t0;
+    const stages = (r.stderr ?? '').split('\n').filter((l) => l.startsWith('GSTACK_PROBE_STAGE='));
+    const killed = fs.existsSync(killFile) ? fs.readFileSync(killFile, 'utf8') : '';
+    fs.rmSync(dir, { recursive: true, force: true });
+    return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', stage: stages.at(-1) ?? '', killed, elapsedMs };
+  }
+
+  test('a close() that never resolves is killed at the limit and counted as passed', () => {
+    const r = runProbe('close-hang', { GSTACK_PW_CLOSE_TIMEOUT_MS: '100' });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('RENDER_OK 141.0.0');
+    expect(r.stage).toBe('GSTACK_PROBE_STAGE=ok');
+    expect(r.killed).toBe('SIGKILL');
+    expect(r.elapsedMs).toBeLessThan(3000);
+  }, 10_000);
+
+  test('a close() that rejects still fails at the close stage', () => {
+    const r = runProbe('close-reject', { GSTACK_PW_CLOSE_TIMEOUT_MS: '100' });
+    expect(r.status).toBe(1);
+    expect(r.stage).toBe('GSTACK_PROBE_STAGE=close');
+    expect(r.stderr).toContain('mock close boom');
+  }, 10_000);
+
+  test('a launch that never resolves is still a failure', () => {
+    const r = runProbe('launch-hang', { GSTACK_BROWSER_PROBE_TIMEOUT_MS: '200' }, 2000);
+    expect(r.status).not.toBe(0);
+    expect(r.stage).toBe('GSTACK_PROBE_STAGE=launch');
+    expect(r.stderr).toContain('GSTACK_PROBE_TIMEOUT=1');
+    expect(r.elapsedMs).toBeLessThan(3000);
+  }, 10_000);
+
+  test('GSTACK_PW_CLOSE_TIMEOUT_MS values that are not a positive number are ignored', () => {
+    for (const bad of ['soon', '0', '-5']) {
+      const r = runProbe('close-hang', { GSTACK_PW_CLOSE_TIMEOUT_MS: bad }, 300);
+      expect(r.status).not.toBe(0);
+      expect(r.stdout).not.toContain('RENDER_OK');
+      expect(r.stage).toBe('GSTACK_PROBE_STAGE=close');
+    }
+  }, 10_000);
 });

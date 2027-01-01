@@ -1,5 +1,20 @@
 # Running parallel agent workers locally without Capy
 
+## The short way: `/captain`
+
+`/captain` comes with gstack. Open Claude Code in your project and type `/captain`, what you want done, what it may spend in a day, and whether it may merge. That session leads: it splits the job, starts one worker per piece, ends its turn while they work, wakes when they are done, and lands the pieces. If you close it in the middle, open a new one and type `/captain carry on`.
+
+It uses the tool below, which holds three lines for you:
+
+- **A daily limit per project.** `gstack-crew limit --day 5` saves it; the day starts at midnight on your clock. A worker starts only when what is left covers its whole `--spend-cap`, and running workers' caps are held back, so workers alone can't take the day over it. Your Captain's own session counts too, from the moment it began to lead. Nothing can stop it, but `gstack-crew` tells it to stop and ask you while there is still money to land what is done, tell you, and say no to one more job; no worker gets that money, and `gstack-crew status` says how much new workers can have. It sees that spending only when the Captain runs one of its commands. After it has stopped, every further message you send still costs something, and more after a break, when the whole conversation is read again at full price.
+
+  After each turn Claude Code also guesses your next message. That reads the whole conversation again and isn't in the session file `gstack-crew` reads, so it adds the price of each guess. In seven sessions checked against Claude Code's own total, the count was within 1 cent. Other calls Claude Code makes for itself can still be missing until the session is closed, so trust `/cost` for the exact figure. To save the money for the guesses, turn off **Prompt suggestions** in `/config`. With no limit saved, `gstack-crew` runs as before and says that none is set.
+- **One Captain per project.** A second open session that starts, resumes or stops workers is refused before anything happens, and it tells you since when the other one leads, what it has running and when it was last active. It recommends leaving the job to a Captain that is still at work, and taking over from one that has been quiet for ten minutes with no worker running. `--take-over` moves the lead. A closed session is replaced without a question, and commands you type in a terminal are never stopped.
+- **Workers don't start workers.**
+
+It works in Codex too, where the skill is `$gstack-captain`. The Captain's spending is counted from Codex's own session files at list price, and it keeps its turn open while the workers work, because Codex doesn't wake a session when a command ends. On Windows its process can't be found, so a second Captain isn't noticed there; it says so before anything starts.
+
+## The tool
 `crew/bin/gstack-crew` lets one local controller run multiple coding-agent workers in parallel on a single machine using plain **Claude Code** (`claude -p`) or **Codex CLI** (`codex exec`) inside isolated git worktrees. You do not need Capy, cloud threads, or external orchestration services.
 
 This is **Phase 1 (local-only)**. Cloud worker backends such as Claude Code on the web and Codex cloud are intentionally out of scope until their task APIs stabilize; passing a cloud harness name is refused explicitly.
@@ -17,11 +32,11 @@ Run `gstack-crew` directly from your gstack checkout (for example `~/.claude/ski
 
 ## Safety bounds
 
-Unattended local workers operate on your own machine, so `gstack-crew` enforces four hard limits on every worker:
+Unattended local workers operate on your own machine, so `gstack-crew` enforces four hard limits on every worker, besides the daily limit:
 
 1. **Scoped permissions — explicit worktree allowlist.**
    - **Claude Code (`claude -p`):** runs with `--permission-mode dontAsk`, `--setting-sources ""` (isolating user/project settings), explicit `--tools Read,Edit,Write,Glob,Grep,Bash`, `--strict-mcp-config`, hooks disabled, and a per-worktree `--allowedTools` allowlist (`Read`, `Edit`, `Write`, `Glob`, `Grep` restricted strictly to the worker's worktree path plus a small allowlist of local git and test commands). `--disallowedTools` explicitly blocks `mcp__*`, `WebFetch`, `WebSearch`, `git merge`, `gh pr merge`, force-push, `git -c`/`--output`/`--no-index`/`commit -F`, `sudo`, and network fetch commands. Passing `--allow-bash <prefix>` adds one safe command prefix (for example `vitest`); unrestricted shells, bare roots, path-qualified binaries, and merge/push/flag bypasses are refused. Note: allowlisted test runners (`bun test`, `npm test`, `bun run`, `npm run`) execute repo test scripts under your local user permissions unless you wrap the run in an OS sandbox.
-   - **Codex CLI (`codex exec`):** always runs with `--sandbox workspace-write`, `-C <worktree>`, `approval_policy="never"`, `sandbox_workspace_write.network_access=false`, `mcp_servers={}` (clearing inherited `~/.codex/config.toml` MCP servers so external tools cannot bypass the sandbox), and `-c model_reasoning_effort="high"` (pinned so unattended workers never inherit Persistent mode from `~/.codex/config.toml`; `persistent` is refused). Full-access and bypass flags are never emitted. Note: Codex's `workspace-write` sandbox keeps linked worktree `.git` metadata outside `-C <worktree>` read-only, so if a Codex worker leaves clean verified edits uncommitted, commit them in its worktree before running `ready` or `land`.
+   - **Codex CLI (`codex exec`):** always runs with `--sandbox workspace-write`, `-C <worktree>`, `approval_policy="never"`, `sandbox_workspace_write.network_access=false`, with your MCP servers, the apps of your ChatGPT account and Codex plugins switched off (`lib/codex-services.ts`; an external tool isn't held by the sandbox), and `-c model_reasoning_effort="high"` (pinned so unattended workers never inherit Persistent mode from `~/.codex/config.toml`; `persistent` is refused). Full-access and bypass flags are never emitted. Note: Codex's `workspace-write` sandbox keeps linked worktree `.git` metadata outside `-C <worktree>` read-only, so if a Codex worker leaves clean verified edits uncommitted, commit them in its worktree before running `ready` or `land`.
 2. **Per-worker spend cap and wall-clock timeout.**
    - Every worker requires positive `--spend-cap <usd>` (default `$10`) and `--timeout <seconds>` (default `1800`s).
    - For **Claude Code**, `--max-budget-usd` is passed to the CLI and the controller parses streaming JSONL output in real time, terminating the process group as soon as accumulated spend reaches `--spend-cap`.
@@ -36,6 +51,8 @@ Unattended local workers operate on your own machine, so `gstack-crew` enforces 
    - `gstack-crew resume --lane <id>` picks up in that exact worktree and branch with the remaining budget (and passes `--resume <session_id>` for Claude Code unless `--fresh-session` is set).
 
 ## Quick start
+
+Every worker, however it starts (`start`, `run` or `resume`, with or without `--detach`), gets all of your environment variables, API keys and tokens included, so start workers from a shell that holds only what they may see.
 
 ### 1. Start one local worker in its own worktree
 
@@ -95,7 +112,7 @@ Run them together:
 crew/bin/gstack-crew run --manifest workers.json --concurrency 2
 ```
 
-Before creating any worktree, `gstack-crew` checks every worker's `planned` paths against sibling workers and existing branch diffs (using `crew/lib/lane-ownership.ts`) and refuses to start if two workers claim overlapping files.
+Before creating any worktree, `gstack-crew` checks every worker's `planned` paths against sibling workers and existing branch diffs (using `crew/lib/lane-ownership.ts`) and refuses to start if two workers claim overlapping files. Two patterns overlap when some file name could fit both, whether or not the file exists yet: `add*.py` and `list*.py` can run side by side, `a*` and `*b` can't. A pattern it can't read with certainty counts as overlapping, and upper and lower case count as the same.
 
 ### 3. Check status and recover a crashed or stopped worker
 
@@ -137,6 +154,9 @@ crew/bin/gstack-crew clean --finished
 |---|---|
 | `start` | Create one git worktree and branch, persist state, and run a local `claude` or `codex` worker (foreground or `--detach`). |
 | `run` | Validate pairwise file ownership across a JSON manifest and run workers in parallel up to `--concurrency`. |
+| `captain` | What `/captain` follows without Capy, and where the crew stands. |
+| `limit` | Show what today has cost and what is left; `--day <usd>` saves the owner's daily limit. |
+| `wait` | Return when every running worker is done, or as soon as one ends any other way, then print `status`. Makes no model calls. |
 | `status` | Reconcile process liveness, recover crashed workers, and show worktree SHA, dirty state, spend vs cap, and stop reason. |
 | `resume` | Restart a `crashed`, `stopped`, `failed`, or `completed` (non-landed) worker in its existing worktree and branch (reattaching the worktree from the branch if needed). |
 | `stop` | Send `SIGTERM` then `SIGKILL` to one worker's process group (or `--all`), settle the current attempt's spend, and preserve its worktree and branch. |

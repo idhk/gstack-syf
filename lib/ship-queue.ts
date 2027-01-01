@@ -32,13 +32,12 @@ import type { PregateFile } from './headless-artifacts';
 import { mirrorGap, pregateMirrorPath, readPregateFile, verifyPregate, PREGATE_OUT_REL } from './pregate/index';
 import { exceptionConsumerProblem, flakyExceptionLines } from './pregate/flaky-exception';
 import { ensureTmpExcluded, restamp, versionAtRef } from './restamp';
-import type { ResultCodeName } from './result-codes';
 import { findEvalsDispatchSuites, partitionAdvisoryChecks, type AdvisoryCheck } from './ci-advisory';
-import { extractReceipt, readyTailLines } from './ship-receipt';
-import { bindShippedReceipt } from './ship-receipt-depth';
+import { ciWord, type CheckState } from './ci-verdict';
+import { openQuestions } from './land-check';
+import { untested } from './land-untested';
 import { isUnavailable, loadPolicyFromBase, type LoadedPolicy } from './ship-policy';
-import { finishPlanLine, readyPlan } from './plan-record';
-import { unresolvedCapStopAt } from './branch-review-rounds';
+import { readyPlan } from './plan-record';
 import {
   QUEUE_DIR_REL, applyStampPatch, commitForTree, currentAttempt, git, listAttempts, recomputeMergeTree, sha256, writeJsonAtomic,
   type AttemptRecord, type QueueFailure,
@@ -47,7 +46,6 @@ import { wtreeFingerprint } from './script-invocation';
 import { checkWaveConstituentHoldsForContext } from '../crew/lib/ship-queue-train-github';
 import { nowIso, persistReadyReceipt, readyNoteUnpushed, readyPath, repoIdentity } from '../crew/lib/ship-queue-train-record';
 import { buildReceipt, type TreeReceipt } from './tree-receipt';
-import { gateAcceptance } from './gate-dispositions';
 
 export type Gh = (args: string[]) => { ok: boolean; out: string; err?: string };
 export interface QueueContext { repoRoot: string; base: string; gh: Gh; remote?: string }
@@ -55,8 +53,8 @@ export interface StepOutput { ok: boolean; lines: string[]; failure?: QueueFailu
 
 const fail = (failure: QueueFailure, lines: string[], run: string): StepOutput => ({ ok: false, lines, failure, run });
 
-export function loadBasePolicy(ctx: QueueContext): LoadedPolicy | QueueFailure {
-  const loaded = loadPolicyFromBase(ctx.repoRoot, ctx.base);
+export function loadBasePolicy(ctx: QueueContext, at?: string): LoadedPolicy | QueueFailure {
+  const loaded = loadPolicyFromBase(ctx.repoRoot, ctx.base, at);
   if (isUnavailable(loaded)) return { code: 'POLICY_SOURCE_UNAVAILABLE', message: `policy source unavailable (${loaded.detail})`, fix: `git fetch origin ${ctx.base} --depth=1` };
   if (loaded.errors.length) return { code: loaded.errors[0]!.code, message: `${loaded.source.label}: ${loaded.errors[0]!.message} at ${loaded.errors[0]!.path}` };
   return loaded;
@@ -75,37 +73,6 @@ export function receiptDigest(r: TreeReceipt): string {
 function treeReceipt(ctx: QueueContext, policy: LoadedPolicy, gated: string, current: string): TreeReceipt | QueueFailure {
   const r = buildReceipt({ repoRoot: ctx.repoRoot, gated, current, policy: policy.policy, policyLabel: policy.source.label, baseRef: `${ctx.remote ?? 'origin'}/${ctx.base}` });
   return 'error' in r ? { code: 'QUEUE_PROOF_MISSING', message: r.error } : r;
-}
-
-/**
- * The heads a READY accepts a /ship receipt for: HEAD, plus the receipt's own
- * head when HEAD is that commit with only stamp files changed on top (the
- * slot's stamp commit, docs/ship-policy.md#ship-before-ready), or, from slot
- * 2 on, the stamp over a merge of the base into it: /ship ran on the pin, the
- * stamp changes nothing it checked, and verify --train binds the same pair
- * against the train's own prefix. A merge with no stamp on top is a lane's
- * own push (rule 14), so it reruns /ship like any other head. Any other
- * receipt head stays QUEUE_RECEIPT_STALE.
- */
-function acceptedReceiptHeads(ctx: QueueContext, policy: LoadedPolicy, head: string, body: string): string[] {
-  const ex = extractReceipt(body);
-  const r = ex.receipt;
-  if (!r || ex.errors.length || typeof r.head !== 'string' || !/^[0-9a-f]{12,64}$/i.test(r.head) || head.startsWith(r.head)) return [head];
-  const root = ctx.repoRoot;
-  const full = git(root, ['rev-parse', '--verify', '--quiet', `${r.head}^{commit}`]);
-  if (!full.ok || !git(root, ['merge-base', '--is-ancestor', full.out, head]).ok) return [head];
-  const stampOnly = (from: string, to: string) => { const t = from === to ? null : treeReceipt(ctx, policy, from, to); return !t || (!('message' in t) && t.tree === 'same-modulo-stamps'); };
-  if (stampOnly(full.out, head)) return [full.out, head];
-  const baseSha = git(root, ['rev-parse', `origin/${ctx.base}`]).out;
-  const onBase = (sha: string) => !!sha && git(root, ['merge-base', '--is-ancestor', sha, baseSha]).ok;
-  const merge = git(root, ['rev-parse', '--verify', '--quiet', `${head}^1`]).out;
-  const stamp = merge && merge !== head ? treeReceipt(ctx, policy, merge, head) : null;
-  if (!stamp || 'message' in stamp || stamp.tree !== 'same-modulo-stamps' || stamp.files.length === 0) return [head];
-  const parents = git(root, ['rev-list', '--parents', '-n', '1', merge]).out.split(' ').slice(1);
-  if (parents.length !== 2) return [head];
-  const pinSide = onBase(parents[0]!) ? parents[1]! : onBase(parents[1]!) ? parents[0]! : '';
-  if (pinSide && git(root, ['merge-base', '--is-ancestor', full.out, pinSide]).ok && stampOnly(full.out, pinSide)) return [full.out, head];
-  return [head];
 }
 
 const CI_PAGE = 100;
@@ -203,7 +170,7 @@ function supersededLines(runs: Array<Record<string, unknown>>, judged: Array<Rec
  * check unless a later run of the same workflow at this head replaced it; that run's own checks then count (Plain
  * title on #4225 failed with no jobs and passed two minutes later; gstack-evals#303's second sealed run had no later one).
  * A later run replaces it only once that run has check runs or has finished; while it is still queued with no jobs the
- * failure still counts. A run cancelled before any job never ran: a concurrency group cancels a pending run when a newer
+ * failure still counts, and a later run whose jobs were all skipped checked nothing, so it replaces nothing. A run cancelled before any job never ran: a concurrency group cancels a pending run when a newer
  * one at another SHA arrives (the main backstop at 526f604f911e), so it is not counted. "Has jobs" means its suite is in
  * latestSuites (its latest attempt ran jobs), so a passing first attempt never hides a rerun that failed with no jobs; a
  * suite whose earlier-attempt runs already count a failure (judged) adds no second entry.
@@ -220,7 +187,7 @@ export function joblessRuns(latestSuites: Set<string>, judged: Array<Record<stri
     const wEv = ev(w);
     return (oEv === 'pull_request' && (wEv === 'workflow_dispatch' || !wEv)) || (wEv === 'workflow_dispatch' && (!oEv || oEv === 'pull_request'));
   };
-  const replaces = (o: Record<string, unknown>, w: Record<string, unknown>) => o !== w && workflow(o) === workflow(w) && !crossEventBlocked(o, w) && newer(o, w) && (started(o) || (o.status === 'completed' && o.conclusion !== 'cancelled'));
+  const replaces = (o: Record<string, unknown>, w: Record<string, unknown>) => o !== w && workflow(o) === workflow(w) && !crossEventBlocked(o, w) && newer(o, w) && o.conclusion !== 'skipped' && (started(o) || (o.status === 'completed' && o.conclusion !== 'cancelled'));
   return workflowRuns
     .filter(w => w.status === 'completed' && !['success', 'skipped', 'neutral', 'cancelled'].includes(String(w.conclusion)) && !started(w) && !failedSuites.has(String(w.check_suite_id ?? '')))
     .filter(w => !workflow(w) || !workflowRuns.some(o => replaces(o, w)))
@@ -234,8 +201,12 @@ export function joblessRuns(latestSuites: Set<string>, judged: Array<Record<stri
  * failed run before it (gstack-evals#303), and GitHub's own rollup drops it the same way. A suite the latest list names is
  * judged by that list alone, so a rerun whose matrix dropped a failed job retires it; a suite only filter=all names (its
  * latest attempt had no jobs) is judged by its earlier attempts. latestRunPerName then picks the newest run per name.
+ * Green needs a check that passed (lib/ci-verdict.ts). When every newest run was skipped, such as a pull_request run after
+ * the push run that tested the commit, `ranBefore` names the checks whose newest run that did run passed. It reads every
+ * attempt, a skipped rerun's earlier ones too, and counts only when none of those runs failed or is still running; an
+ * advisory check's pass never counts.
  */
-export function ciAtHead(ctx: QueueContext, sha: string): { line: string; green: boolean; none: boolean; checks: Array<{ name: string; status: string; conclusion: string | null }>; advisory: AdvisoryCheck[]; contexts: Array<{ name: string; state: string }>; superseded: string[] } {
+export function ciAtHead(ctx: QueueContext, sha: string): { line: string; green: boolean; none: boolean; skipped?: boolean; ranBefore?: string[]; checks: Array<{ name: string; status: string; conclusion: string | null }>; advisory: AdvisoryCheck[]; contexts: Array<{ name: string; state: string }>; superseded: string[] } {
   const at = sha.slice(0, 12);
   const latest = readAllPages(ctx, `repos/{owner}/{repo}/commits/${sha}/check-runs`, 'check_runs');
   if ('error' in latest) return { line: `unknown at ${at} (${latest.error})`, green: false, none: false, checks: [], advisory: [], contexts: [], superseded: [] };
@@ -256,15 +227,25 @@ export function ciAtHead(ctx: QueueContext, sha: string): { line: string; green:
     ...gating.map(c => ({ name: String(c.name ?? ''), status: String(c.status ?? ''), conclusion: c.conclusion === undefined || c.conclusion === null ? null : String(c.conclusion) })),
     ...joblessRuns(joblessSuites, gating, workflowRuns.items),
   ];
-  const verdicts = [
-    ...checks.map(c => c.status !== 'completed' ? 'pending' : c.conclusion === 'success' ? 'passed' : c.conclusion === 'skipped' || c.conclusion === 'neutral' ? 'skipped' : 'failed'),
-    ...statuses.items.map(s => s.state === 'success' ? 'passed' : s.state === 'pending' ? 'pending' : 'failed'),
+  const stateOf = (c: { status?: unknown; conclusion?: unknown }): CheckState => c.status !== 'completed' ? 'pending' : c.conclusion === 'success' ? 'passed' : c.conclusion === 'skipped' || c.conclusion === 'neutral' ? 'skipped' : 'failed';
+  const verdicts: CheckState[] = [
+    ...checks.map(stateOf),
+    ...statuses.items.map((s): CheckState => s.state === 'success' ? 'passed' : s.state === 'pending' ? 'pending' : 'failed'),
   ];
   const count = (v: string) => verdicts.filter(x => x === v).length;
   const [passed, failed, pending, skipped] = [count('passed'), count('failed'), count('pending'), count('skipped')];
-  const green = verdicts.length > 0 && pending === 0 && failed === 0;
+  let word = ciWord(verdicts);
+  let ranBefore: string[] = [];
+  if (word === 'skipped') {
+    const ran = [...latest.items, ...all.items.filter(r => !latestIds.has(String(r.id ?? '')))].filter(r => stateOf(r) !== 'skipped');
+    const setAside = new Set(advisory.map(a => a.name));
+    const before = partitionAdvisoryChecks(latestRunPerName(ran, evalsDispatchSuites), candidates, workflowRuns.items).gating
+      .filter(r => stateOf(r) !== 'passed' || !setAside.has(String(r.name ?? '')));
+    if (ciWord(before.map(stateOf)) === 'green') [word, ranBefore] = ['green', before.map(r => String(r.name ?? ''))];
+  }
+  const beforeSuffix = ranBefore.length ? ` passed-before-skip=${ranBefore.length}` : '';
   const advSuffix = advisory.length ? ` advisory=${advisory.length}` : '';
-  return { line: `${green ? 'green' : pending ? 'pending' : verdicts.length ? 'red' : 'none'} at ${at} (passed=${passed} failed=${failed} pending=${pending} skipped=${skipped}${advSuffix})`, green, none: verdicts.length === 0, checks, advisory, contexts: statuses.items.map(s => ({ name: String(s.context ?? ''), state: String(s.state ?? '') })), superseded: supersededLines(candidates, gating, evalsDispatchSuites) };
+  return { line: `${word} at ${at} (passed=${passed} failed=${failed} pending=${pending} skipped=${skipped}${beforeSuffix}${advSuffix})`, green: word === 'green', none: word === 'none', skipped: word === 'skipped', ranBefore, checks, advisory, contexts: statuses.items.map(s => ({ name: String(s.context ?? ''), state: String(s.state ?? '') })), superseded: supersededLines(candidates, gating, evalsDispatchSuites) };
 }
 
 /**
@@ -410,28 +391,8 @@ export function ready(ctx: QueueContext, o: { pr: string; pregate?: string; gate
   }
   const foreign = accepted && exceptionConsumerProblem(accepted, head, o.pr);
   if (foreign) { pregateOk = false; accepted = null; pregateLine += ` — ${foreign} (PREGATE_REMOTE_UNCLEARED)`; }
-  const hasHeadRefNameKey = Object.prototype.hasOwnProperty.call(info, 'headRefName');
-  const prBranch = typeof info.headRefName === 'string' && info.headRefName.trim() ? info.headRefName.trim() : undefined;
-  const receipt = bindShippedReceipt(ctx.repoRoot, `origin/${ctx.base}`, info.body ?? '', o.pr, acceptedReceiptHeads(ctx, policy, head, info.body ?? ''));
-  const gates = receipt.ok ? gateAcceptance({ cwd: ctx.repoRoot, branch: prBranch ?? '', pin: head, body: info.body ?? '', receipt: receipt.receipt }) : null;
-  const capStop = (() => {
-    if (!receipt.ok) return { blocked: false as const };
-    const heads = [head, ...(receipt.receipt.head.toLowerCase() !== head.toLowerCase() ? [receipt.receipt.head] : [])];
-    for (const h of heads) {
-      const check = unresolvedCapStopAt(ctx.repoRoot, process.env, {
-        branch: prBranch,
-        requireBranch: hasHeadRefNameKey,
-        requireResolvedBranch: true,
-        head: h,
-        body: info.body ?? '',
-        base: ctx.base,
-      });
-      if (check.blocked) return check;
-    }
-    return { blocked: false as const };
-  })();
-  const waveBranch = prBranch || (!hasHeadRefNameKey ? git(ctx.repoRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD']).out.trim() : '');
-  const waveHold = receipt.ok && waveBranch.startsWith('wave/') ? checkWaveConstituentHoldsForContext(ctx, waveBranch, ctx.remote ?? 'origin', undefined, { requirePinnedHead: true }) : null;
+  const questions = openQuestions(ctx, o.pr, head);
+  const waveHold = questions.ok && info.headRefName?.startsWith('wave/') ? checkWaveConstituentHoldsForContext(ctx, info.headRefName, ctx.remote ?? 'origin', undefined, { requirePinnedHead: true }) : null;
   const attempt = currentAttempt(ctx.repoRoot, o.pr);
   const changed = git(ctx.repoRoot, ['-c', 'core.quotePath=false', 'diff', '--name-only', `${baseSha}...${head}`]).out.split('\n').filter(Boolean);
   const hint = conflictHint(info.mergeable, ci, info.headRefName, info.isCrossRepository === true, head);
@@ -449,31 +410,27 @@ export function ready(ctx: QueueContext, o: { pr: string; pregate?: string; gate
     pregateLine,
     ...(accepted ? flakyExceptionLines(accepted) : []),
     gateLine(policy, attempt),
-    receipt.line,
-    ...(receipt.depthLine ? [receipt.depthLine] : []),
-    ...(receipt.targetedLine ? [receipt.targetedLine] : []),
-    ...(gates?.lines ?? []),
-    ...(capStop.blocked ? [`CAP_STOP: ${capStop.reason}`] : []),
-    ...readyTailLines(receipt.ok ? { ...receipt.receipt, gate_dispositions: undefined } : undefined, { trialMerges: trials }),
+    ...questions.lines,
+    ...(trials.length ? trials : ['TRIAL_MERGES: MISSING: ready did not check the open PRs that share a file (rule 14)']),
   ];
   const gate = policy.policy.full_e2e ? gateEvidence(ctx, o.pr, head, attempt, o.gateExit, o.gateLog) : null;
   if (gate) lines.push(gate.line);
+  const noTest = info.mergeable === 'CONFLICTING' && ci.none ? null : untested(ci, { root: ctx.repoRoot, pr: o.pr, base: ctx.base, policy: policy.policy, pin: head, commit: head, code: 'QUEUE_NOT_READY' });
+  if (noTest && 'code' in noTest) return fail(noTest, lines, run);
   if (!ci.green) return fail({ code: 'QUEUE_NOT_READY', message: `CI is not green at ${head.slice(0, 12)}: ${ci.line}` }, lines, run);
   if (!pregateOk) return fail({ code: 'QUEUE_NOT_READY', message: `the pregate result is not a current pass: ${pregateLine}` }, lines, run);
   if (gate && !gate.ok) return fail({ code: 'QUEUE_GATE_MISSING', message: `full_e2e is set and no passing gate is bound to ${head.slice(0, 12)}: ${gate.line}` }, lines, run);
-  if (!receipt.ok) return fail({ code: receipt.code, message: receipt.message }, lines, run);
-  if (gates?.failure) return fail(gates.failure, lines, run);
-  if (capStop.blocked) return fail({ code: 'QUEUE_NOT_READY', message: capStop.reason }, lines, run);
+  if (!questions.ok) return fail({ code: 'QUEUE_NOT_READY', message: questions.reason ?? 'not ready to land', ...(questions.fix ? { fix: questions.fix } : {}) }, lines, run);
   if (waveHold) return fail(waveHold, lines, run);
   if (stalled.length) return fail({ code: 'QUEUE_NOT_READY', message: `the trial merges (rule 14) ran out of time waiting on git fetch ${ctx.remote ?? 'origin'} ${stalled.join(' ')}`, fix: `fetch those refs by hand (git fetch ${ctx.remote ?? 'origin'} <ref>), then rerun ready; GSTACK_TRIAL_FETCH_TIMEOUT_MS raises the limit` }, lines, run);
-  const plan: ReturnType<typeof readyPlan> = policy.policy.train ? {} : readyPlan({ cwd: ctx.repoRoot, env: process.env, body: info.body ?? '', policyValue: policy.policy.plan_record, changed, fragmentsDir: policy.policy.changelog_fragments?.dir, finishLine: finishPlanLine(ctx.repoRoot, info.headRefName, head) });
+  const plan: ReturnType<typeof readyPlan> = policy.policy.train ? {} : readyPlan({ cwd: ctx.repoRoot, env: process.env, body: info.body ?? '', policyValue: policy.policy.plan_record, changed, fragmentsDir: policy.policy.changelog_fragments?.dir });
   if (plan.line) lines.push(plan.line);
   if (plan.failure) return fail(plan.failure, lines, run);
   if (!policy.policy.train && policy.policy.changelog_fragments) {
     const repo = repoIdentity(ctx.repoRoot);
     const now = nowIso();
     const remote = ctx.remote ?? 'origin';
-    const p = persistReadyReceipt(ctx.repoRoot, repo.keys, { schema: 1, kind: 'ready', repo_key: repo.key, pr: o.pr, head, base_sha: baseSha, ready_at: now, screen: { choice: 'no-screen', policy: null, nonce: null, run: null, merge_sha: null }, updated_at: now, ...(plan.record ? { plan: plan.record } : {}), ...(gates?.noteRows?.length ? { gate_dispositions: gates.noteRows } : {}) }, { remote });
+    const p = persistReadyReceipt(ctx.repoRoot, repo.keys, { schema: 1, kind: 'ready', repo_key: repo.key, pr: o.pr, head, base_sha: baseSha, ready_at: now, screen: { choice: 'no-screen', policy: null, nonce: null, run: null, merge_sha: null }, updated_at: now, ...(plan.record ? { plan: plan.record } : {}) }, { remote });
     lines.push(`READY_RECEIPT: ${readyPath(repo.key, o.pr, head)} (${p.detail})`);
     if (!p.pushed) return fail({ ...readyNoteUnpushed(o.pr, head, remote, p.detail), fix: `fix the notes push to ${remote} (the READY_RECEIPT line ends with its error), then rerun gstack-ship-queue ready --pr ${o.pr} with the same flags` }, lines, run);
   }

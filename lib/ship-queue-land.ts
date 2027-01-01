@@ -21,13 +21,13 @@ import { fragmentSlug, readFragments } from './changelog-fragments';
 import { restamp, versionAtRef } from './restamp';
 import { acquireLandLock, lockLabel, ownsLock, readLock, writeLock, type LandLockPhase } from '../crew/lib/ship-queue-land-lock';
 import { matchesAny, type ShipPolicy } from './ship-policy';
+import { landCommand, untested } from './land-untested';
 import { ciAtHead, loadBasePolicy, type QueueContext, type StepOutput } from './ship-queue';
 import { QUEUE_DIR_REL, git, writeJsonAtomic, type QueueFailure } from '../crew/lib/ship-queue-gate';
 import { landPlan } from './plan-record';
 import { landMessage, mergeArgs, messageLines } from './squash-message';
 import { withAgentNotes } from './agent-notes';
-import { unresolvedCapStopAt } from './branch-review-rounds';
-import { bindShippedReceipt } from './ship-receipt-depth';
+import { landRefusal, openQuestions } from './land-check';
 import { checkWaveConstituentHoldsForContext } from '../crew/lib/ship-queue-train-github';
 import { TERMINAL_STATES, freezeLockCleared, loadReady, loadTrain, rebuildFromNotes, repoIdentity } from '../crew/lib/ship-queue-train-record';
 
@@ -53,13 +53,16 @@ export interface LandJournal {
   schema_version: 1; pr: string; branch: string;
   reviewed_pin: string; last_pushed_head: string | null; stamp_commit: string | null; stamp_tree: string | null;
   base_sha: string | null; version: string | null; date: string | null; restamps: number;
+  /** When the stamp commit was pushed: its checks may still be registering. */ pushed_at?: string;
   drift_main?: string; repair_pr?: string;
   phase: 'locked' | 'stamped' | 'pushed' | 'merged' | 'landed' | 'drift';
 }
-export interface LandOptions { pr: string; body?: string; repair?: boolean; dryRun?: boolean; noWait?: boolean; breakLock?: boolean; breakTrainLock?: boolean; allowRepoCommands?: boolean; waitTimeoutMin?: number; now?: () => Date; holder?: string }
+export interface LandOptions { pr: string; body?: string; repair?: boolean; dryRun?: boolean; noWait?: boolean; breakLock?: boolean; breakTrainLock?: boolean; allowRepoCommands?: boolean; docsOnly?: boolean; waitTimeoutMin?: number; now?: () => Date; holder?: string }
 
 const fail = (lines: string[], failure: QueueFailure, run: string): StepOutput => ({ ok: false, lines, failure, run });
 const MESSAGE_FIX = 'rewrite the PR title or the opening lines of its body, or pass land --body-file <file> with the plain lines to use; then rerun land';
+/** How long a stamp commit with no finished check waits for one to register before --docs-only lands it. */
+const STAMP_SETTLE_MS = 5 * 60_000;
 export const landJournalRel = (pr: string) => `${QUEUE_DIR_REL}/land/${pr}.json`;
 
 function readJson<T>(file: string): T | null { try { return JSON.parse(fs.readFileSync(file, 'utf8')) as T; } catch { return null; } }
@@ -216,10 +219,13 @@ function prInfo(ctx: QueueContext, pr: string): PrInfo | QueueFailure {
   try { return JSON.parse(r.out) as PrInfo; } catch { return { code: 'QUEUE_NOT_READY', message: `gh pr view ${pr} failed: ${(r.err ?? r.out).trim().slice(0, 160)}` }; }
 }
 
-/** Poll the stamp commit's checks (the same read as the pin's) until they are green, one is red, or the time runs out. */
-export function waitChecks(ctx: QueueContext, sha: string, minutes: number): void {
+/** Poll the stamp commit's checks (the same read as the pin's) until they are green, one is red, every one was skipped at two reads in a row (more may still register after a push), or the time runs out. With `untestedAt` (--docs-only) none at all counts like skipped, from that time on. */
+export function waitChecks(ctx: QueueContext, sha: string, minutes: number, untestedAt?: number): void {
   const deadline = Date.now() + minutes * 60_000;
+  let skippedReads = 0;
   for (let ci = ciAtHead(ctx, sha); !ci.green && !ci.line.startsWith('red') && Date.now() < deadline; ci = ciAtHead(ctx, sha)) {
+    skippedReads = ci.skipped || (untestedAt !== undefined && ci.none) ? skippedReads + 1 : 0;
+    if (skippedReads >= 2 && Date.now() >= (untestedAt ?? 0)) return;
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pollDelayMs(MIN_POLL_MS));
   }
 }
@@ -354,14 +360,11 @@ export function land(ctx: QueueContext, o: LandOptions): StepOutput {
   const pin = j?.reviewed_pin ?? recovered ?? info.headRefOid;
   const lines = [`LAND: #${o.pr} branch=${info.headRefName} pin=${pin}${j ? ` (resuming at ${j.phase})` : recovered ? ` (the head ${info.headRefOid.slice(0, 12)} is land's stamp commit; restamping from its pin)` : ''}`, ...(reset ? [reset] : [])];
   if (!git(root, ['fetch', '-q', 'origin', ctx.base]).ok) return fail(lines, { code: 'QUEUE_BASE_UNFETCHED', message: `cannot fetch origin/${ctx.base}; land checks the receipt against the current base, never a ref it did not refresh`, fix: `fix the fetch (git fetch origin ${ctx.base}), then rerun land` }, run);
-  const receipt = bindShippedReceipt(root, `origin/${ctx.base}`, info.body ?? '', o.pr, [pin], mergedResume);
-  lines.push(receipt.line, ...(receipt.depthLine ? [receipt.depthLine] : []), ...(receipt.targetedLine ? [receipt.targetedLine] : []));
-  if (!receipt.ok) return fail(lines, { code: receipt.code, message: receipt.message, fix: 'run /gstack-ship at the pinned head first' }, run);
-  if (!policy.changelog_fragments) return fail(lines, { code: 'QUEUE_NOT_READY', message: 'the base policy has changelog_fragments off; land merges only under the key, where ready records the READY receipt it checks' }, run);
+  if (!policy.changelog_fragments) return fail(lines, { code: 'QUEUE_NOT_READY', message: 'the base policy has changelog_fragments off; land merges only under the key' }, run);
   const keys = repoIdentity(root).keys;
   if (!loadReady(keys, o.pr, pin)) rebuildFromNotes(root, ctx.remote ?? 'origin');
   const readyNote = loadReady(keys, o.pr, pin);
-  if (!readyNote) return fail(lines, { code: 'QUEUE_NOT_READY', message: `no READY receipt for #${o.pr} at the pin ${pin.slice(0, 12)}; ready checks the pregate and full_e2e evidence land merges on`, fix: `run gstack-ship-queue ready --pr ${o.pr}` }, run);
+  if (!readyNote && policy.full_e2e) return fail(lines, { code: 'QUEUE_NOT_READY', message: `the base policy sets full_e2e and no READY note proves its gate for #${o.pr} at the pin ${pin.slice(0, 12)}`, fix: `run gstack-ship-queue ready --pr ${o.pr}` }, run);
   if (!mergedResume) {
     const releaseOwnedPreLock = () => {
       if (o.dryRun) return;
@@ -373,21 +376,18 @@ export function land(ctx: QueueContext, o: LandOptions): StepOutput {
         lines.push('LOCK: released');
       }
     };
-    const landStop = unresolvedCapStopAt(root, process.env, { branch: info.headRefName, requireBranch: true, head: pin, body: info.body ?? '', base: ctx.base });
-    if (landStop.blocked) {
+    const asked = openQuestions(ctx, o.pr, pin);
+    lines.push(...asked.lines);
+    if (!asked.ok) {
       releaseOwnedPreLock();
-      return fail(lines, {
-        code: 'QUEUE_NOT_READY',
-        message: landStop.reason,
-        fix: 'resolve the active owner shipping hold or stop lock before merging',
-      }, run);
+      return fail(lines, { code: 'QUEUE_NOT_READY', message: asked.reason ?? 'not ready to land', ...(asked.fix ? { fix: asked.fix } : {}) }, run);
     }
     const waveHold = checkWaveConstituentHoldsForContext(ctx, info.headRefName, ctx.remote ?? 'origin', keys);
     if (waveHold) {
       releaseOwnedPreLock();
       return fail(lines, waveHold, run);
     }
-    const plan = landPlan({ env: process.env, policyValue: policy.plan_record, record: readyNote.plan, body: info.body ?? '' });
+    const plan = landPlan({ env: process.env, policyValue: policy.plan_record, record: readyNote?.plan, body: info.body ?? '' });
     if (plan.line) lines.push(plan.line);
     if (plan.failure) return fail(lines, plan.failure, run);
   }
@@ -395,10 +395,19 @@ export function land(ctx: QueueContext, o: LandOptions): StepOutput {
     const tip = git(root, ['rev-parse', `origin/${ctx.base}`]).out;
     return landMessage(root, { pr: o.pr, title: info.title ?? '', prBody: info.body ?? '', mergeBase: git(root, ['merge-base', tip, reviewed]).out, pin: reviewed, tip, policy, override: o.body });
   };
+  const next = o.docsOnly ? `NEXT: ${landCommand({ root, pr: o.pr, base: ctx.base, policy, pin }) ?? `gstack-ship-queue land --pr ${o.pr}`} (${STAMP_SETTLE_MS / 60_000} minutes after the push at the earliest, once no check is running)` : `NEXT: gstack-pr-wait ${o.pr} --until green && gstack-ship-queue land --pr ${o.pr}`;
+  const settlesAt = () => (j?.pushed_at ? Date.parse(j.pushed_at) + STAMP_SETTLE_MS : 0);
+  const noTestAt = (ci: ReturnType<typeof ciAtHead>, commit: string) => {
+    const fresh = loadBasePolicy(ctx);
+    return 'message' in fresh ? fresh : untested(ci, { root, pr: o.pr, base: ctx.base, policy: fresh.policy, pin, commit, docsOnly: o.docsOnly, code: 'QUEUE_NOT_READY' });
+  };
   if (!j) {
     const ci = ciAtHead(ctx, pin);
     lines.push(`CI: ${ci.line}`, ...ci.superseded);
-    if (!ci.green) return fail(lines, { code: 'QUEUE_NOT_READY', message: `required checks are not green at the pin ${pin.slice(0, 12)}` }, run);
+    const noTest = noTestAt(ci, pin);
+    if (noTest && 'code' in noTest) return fail(lines, noTest, run);
+    if (noTest) lines.push(noTest.line);
+    if (!ci.green && !noTest) return fail(lines, { code: 'QUEUE_NOT_READY', message: `required checks are not green at the pin ${pin.slice(0, 12)}` }, run);
   }
   if (o.dryRun) {
     git(root, ['fetch', '-q', 'origin', ctx.base]);
@@ -471,12 +480,12 @@ export function land(ctx: QueueContext, o: LandOptions): StepOutput {
         const remote = git(root, ['ls-remote', 'origin', `refs/heads/${j.branch}`]).out.split('\t')[0];
         if (remote !== j.stamp_commit) return fail(lines, { code: 'QUEUE_TRAIN_MOVED', message: `#${o.pr}'s branch is at ${remote?.slice(0, 12) || 'unknown'}, not ${lease.slice(0, 12)}: someone else pushed; land never overwrites it` }, run);
       }
-      j.last_pushed_head = j.stamp_commit; j.phase = 'pushed'; save();
+      j.last_pushed_head = j.stamp_commit; j.pushed_at = now().toISOString(); j.phase = 'pushed'; save();
       const fw = setLock('waiting');
       if (fw) return fail(lines, fw, run);
       lines.push(`PUSHED: ${j.stamp_commit} to ${j.branch} (lease ${lease.slice(0, 12)})`);
-      if (o.noWait) return { ok: true, run, lines: [...lines, `NEXT: gstack-pr-wait ${o.pr} --until green && gstack-ship-queue land --pr ${o.pr}`] };
-      waitChecks(ctx, j.stamp_commit!, o.waitTimeoutMin ?? 60);
+      if (o.noWait) return { ok: true, run, lines: [...lines, next] };
+      waitChecks(ctx, j.stamp_commit!, o.waitTimeoutMin ?? 60, o.docsOnly ? settlesAt() : undefined);
       continue;
     }
     if (j.phase === 'pushed') {
@@ -484,7 +493,10 @@ export function land(ctx: QueueContext, o: LandOptions): StepOutput {
       if (head !== j.stamp_commit) return fail(lines, { code: 'QUEUE_TRAIN_MOVED', message: `#${o.pr}'s head is ${head.slice(0, 12) || 'unknown'}, not the stamp commit ${j.stamp_commit?.slice(0, 12)}` }, run);
       const ci = ciAtHead(ctx, j.stamp_commit!);
       lines.push(`CI: ${ci.line}`);
-      if (!ci.green) return { ok: !ci.line.startsWith('red'), run, lines: [...lines, `NEXT: gstack-pr-wait ${o.pr} --until green && gstack-ship-queue land --pr ${o.pr}`], failure: ci.line.startsWith('red') ? { code: 'QUEUE_NOT_READY', message: `a check failed on the stamp commit ${j.stamp_commit!.slice(0, 12)}` } : undefined };
+      const noTest = (o.docsOnly ? now().getTime() >= settlesAt() : ci.skipped) ? noTestAt(ci, j.stamp_commit!) : null;
+      if (noTest && 'code' in noTest) return fail(lines, noTest, run);
+      if (noTest) lines.push(noTest.line);
+      if (!ci.green && !noTest) return { ok: !ci.line.startsWith('red'), run, lines: [...lines, next], failure: ci.line.startsWith('red') ? { code: 'QUEUE_NOT_READY', message: `a check failed on the stamp commit ${j.stamp_commit!.slice(0, 12)}` } : undefined };
       const msg = message(j.reviewed_pin);
       if ('error' in msg) return fail(lines, { code: 'QUEUE_NOT_READY', message: msg.error, fix: MESSAGE_FIX }, run);
       lines.push(...messageLines(msg));
@@ -501,10 +513,10 @@ export function land(ctx: QueueContext, o: LandOptions): StepOutput {
         if (!driftOf) lock.release();
         return fail(lines, { code: 'QUEUE_NOT_READY', message: `#${o.pr} targets ${freshInfo.baseRefName}, not ${ctx.base}` }, run);
       }
-      const postWaitStop = unresolvedCapStopAt(root, process.env, { branch: freshInfo.headRefName, requireBranch: true, head: j.reviewed_pin, body: freshInfo.body ?? '', base: ctx.base });
-      if (postWaitStop.blocked) {
+      const late = landRefusal(ctx, o.pr, j.reviewed_pin);
+      if (late) {
         if (!driftOf) lock.release();
-        return fail(lines, { code: 'QUEUE_NOT_READY', message: postWaitStop.reason, fix: 'resolve the active owner shipping hold or stop lock before merging' }, run);
+        return fail(lines, late, run);
       }
       const postWaitWaveHold = checkWaveConstituentHoldsForContext(ctx, freshInfo.headRefName || j.branch, ctx.remote ?? 'origin', keys);
       if (postWaitWaveHold) {

@@ -15,7 +15,6 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { IDENTIFIER_PLACEHOLDERS } from './helpers/placeholder-allowlist';
-import { generateTestFailureTriage } from '../scripts/resolvers/preamble';
 import { freeTextFileBash } from '../scripts/resolvers/free-text-file';
 
 const ROOT = path.resolve(import.meta.dir, '..');
@@ -86,6 +85,7 @@ for a in "$@"; do
 done
 printf '%s\\n' "$@" > "$LOG/$n.args"`);
   stub(path.join(runtime, 'bin', 'gstack-decision-log'), `printf '%s' "$1" > "${log}/decision.json"`);
+  stub(path.join(runtime, 'bin', 'gstack-redact'), `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(ROOT, 'bin', 'gstack-redact'))} "$@"`);
   stub(path.join(runtime, 'bin', 'gstack-post'), `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(ROOT, 'bin', 'gstack-post'))} "$@"`);
   stub(path.join(runtime, 'bin', 'gstack-paths'), `echo "${path.join(dir, 'state')}"`);
   stub(path.join(runtime, 'bin', 'gstack-slug'), 'echo proj');
@@ -144,7 +144,7 @@ describe('identifier grammars (CEO-12, ENG-8)', () => {
   }
 
   test('git accepts branch names with shell metacharacters; the ref grammar does not, and keeps valid refs', () => {
-    const ref = IDENTIFIER_PLACEHOLDERS['<branch-name>'].grammar;
+    const ref = IDENTIFIER_PLACEHOLDERS['<base>'].grammar;
     for (const name of ['fix;id', 'fix`id`', 'x;curl-evil', 'a$(id)']) {
       expect(spawnSync('git', ['check-ref-format', '--branch', name], { timeout: 10_000 }).status).toBe(0);
       expect(ref.test(name)).toBe(false);
@@ -153,7 +153,7 @@ describe('identifier grammars (CEO-12, ENG-8)', () => {
   });
 
   test('numeric ids are digits only', () => {
-    for (const key of ['<comment-id>', '<PID>', '<run-id>', '<check-number>']) {
+    for (const key of ['<comment-id>', '<pr-number>', '<check-number>']) {
       expect(IDENTIFIER_PLACEHOLDERS[key].grammar.test('12345')).toBe(true);
       expect(IDENTIFIER_PLACEHOLDERS[key].grammar.test('123 4')).toBe(false);
       expect(IDENTIFIER_PLACEHOLDERS[key].grammar.test('0x1f')).toBe(false);
@@ -207,53 +207,9 @@ describe('Greptile replies through the real review/greptile-triage.md blocks', (
   });
 });
 
-describe('test-failure issues through the real generated triage text', () => {
-  const text = generateTestFailureTriage();
-  const createBlock = fence(text, 'TITLE_FILE=$(mktemp');
-  const postBlock = fence(text, 'case "<platform>" in');
-
-  test('the generated ship section carries the same text, with no literal \\n or nested triple backticks', () => {
-    const section = fs.readFileSync(path.join(ROOT, 'ship/sections/tests.md'), 'utf8');
-    expect(section).toContain(postBlock);
-    expect(text).not.toContain('\\n\\n**Error:**');
-    expect(postBlock).not.toContain('```');
-    expect(text).toMatch(/\*\*Error:\*\*\n~~~\n<first 10 lines of the failure>\n~~~/);
-  });
-
-  for (const platform of ['github', 'gitlab'] as const) {
-    test(`${platform}: hostile title, error output and branch name post as data`, () => {
-      const s = sandbox(`issue-${platform}`);
-      const canary = path.join(s.dir, 'PWNED');
-      const title = `Pre-existing test failure: \`touch ${canary}-title\` $(touch ${canary}-t2) it's`;
-      const body = `Failing on x;touch ${canary}-branch; pre-existing.\n\n**Error:**\n~~~\n${hostile(canary)}~~~\n`;
-      const names = s.create(createBlock, { TITLE_FILE: `${title}\n`, BODY_FILE: body });
-      const r = s.run(postBlock.replaceAll('<title-file-name>', names.TITLE_FILE).replaceAll('<body-file-name>', names.BODY_FILE)
-        .replaceAll('<platform>', platform).replaceAll('<github-username>', 'octocat').replaceAll('<gitlab-username>', 'octo'));
-      expect(r.status, r.stderr).toBe(0);
-      const [call] = s.calls();
-      expect(call.title).toBe(title);
-      expect(call.body).toBe(platform === 'github' ? body : body.replace(/\n+$/, ''));
-      expect(call.args).toContain(platform === 'github' ? 'octocat' : 'octo');
-      expect(ranAnything(s.dir, canary)).toEqual([]);
-      expect(fs.readdirSync(path.join(s.repo, '.gstack/tmp'))).toEqual([]);
-    });
-  }
-
-  test('an unknown platform sends nothing and keeps the files', () => {
-    const s = sandbox('issue-unknown');
-    const names = s.create(createBlock, { TITLE_FILE: 't\n', BODY_FILE: 'b\n' });
-    const r = s.run(postBlock.replaceAll('<title-file-name>', names.TITLE_FILE).replaceAll('<body-file-name>', names.BODY_FILE).replaceAll('<platform>', 'unknown'));
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain('Not sent: no GitHub or GitLab remote');
-    expect(s.calls()).toEqual([]);
-    expect(fs.readdirSync(path.join(s.repo, '.gstack/tmp')).length).toBe(2);
-  });
-});
-
 describe('/spec filing and archive through the real generated gate-and-file text', () => {
   const doc = fs.readFileSync(path.join(ROOT, 'spec/sections/gate-and-file.md'), 'utf8');
-  const draftBlock = fence(doc, 'REDACT_FILE=$(mktemp');
-  const titleBlock = fence(doc, 'TITLE_FILE=$(mktemp');
+  const textBlock = fence(doc, 'BODY_FILE=$(mktemp');
   const fileBlock = fence(doc, 'gstack-post issue-create --title-file "$TITLE_FILE"');
   const archiveBlock = fence(doc, 'ARCHIVE_PATH.tmp');
 
@@ -263,10 +219,10 @@ describe('/spec filing and archive through the real generated gate-and-file text
     const title = `Spec: \`touch ${canary}-title\` $(touch ${canary}-t2) it's`;
     const body = hostile(canary);
     const approach = `Use $(touch ${canary}-approach) "carefully"`;
-    const draft = s.create(draftBlock, { REDACT_FILE: body });
-    const files = s.create(titleBlock, { TITLE_FILE: `${title}\n`, APPROACH_FILE: `${approach}\n` });
-    const sub = (block: string) => block.replaceAll('<redact-file-name>', draft.REDACT_FILE)
-      .replaceAll('<title-file-name>', files.TITLE_FILE).replaceAll('<approach-file-name>', files.APPROACH_FILE).replaceAll('<issue-number>', '42');
+    const files = s.create(textBlock, { BODY_FILE: body, TITLE_FILE: `${title}\n`, APPROACH_FILE: `${approach}\n` });
+    const sub = (block: string) => block.replaceAll('<body-file-name>', files.BODY_FILE)
+      .replaceAll('<title-file-name>', files.TITLE_FILE).replaceAll('<approach-file-name>', files.APPROACH_FILE)
+      .replaceAll('<issue-number>', '42').replaceAll('<url>', 'https://github.com/o/r/issues/42');
     let r = s.run(sub(fileBlock));
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain('ISSUE_NUMBER: 42');
@@ -285,12 +241,11 @@ describe('/spec filing and archive through the real generated gate-and-file text
 
   test('a missing title file refuses filing with the manual command', () => {
     const s = sandbox('spec-refuse');
-    const draft = s.create(draftBlock, { REDACT_FILE: 'body\n' });
-    const files = s.create(titleBlock, {});
-    const r = s.run(fileBlock.replaceAll('<redact-file-name>', draft.REDACT_FILE).replaceAll('<title-file-name>', files.TITLE_FILE).replaceAll('<approach-file-name>', files.APPROACH_FILE));
+    const files = s.create(textBlock, { BODY_FILE: 'body\n' });
+    const r = s.run(fileBlock.replaceAll('<body-file-name>', files.BODY_FILE).replaceAll('<title-file-name>', files.TITLE_FILE).replaceAll('<approach-file-name>', files.APPROACH_FILE));
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('Not filed:');
-    expect(r.stderr).toContain('gstack-post issue-create --title-file ');
+    expect(r.stderr).toContain(files.TITLE_FILE);
     expect(s.calls()).toEqual([]);
   });
 });

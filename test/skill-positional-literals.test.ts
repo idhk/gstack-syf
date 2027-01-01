@@ -21,8 +21,6 @@ const literals = {
   checksum: `actual_sha=$(sha256sum < "$tmpfile" | awk '{print $(1)}')`,
   snoozeVersion: `_SNOOZED_VER=$(awk '{print $(1)}' "$_SNOOZE_FILE")`,
   snoozeLevel: `_CUR_LEVEL=$(awk '{print $(2)}' "$_SNOOZE_FILE")`,
-  capture: `printf 'ERROR:typecheck CAPTURE:%s\\n' "\${1}" >&2`,
-  preview: `_PORT=$(lsof -i -P -n | grep "$_SERVER_PID" | grep LISTEN | awk '{print $(9)}' | cut -d: -f2 | head -1)`,
   title: '# Bash-side title sanitize. Pass the raw title via TITLE_RAW when running this block.',
   cost: '- A) Enable judge (adds about USD 0.05). Completeness: 10/10.',
 };
@@ -61,14 +59,12 @@ for (const host of ['claude', 'codex'] as const) for (const args of [[], tenArgu
       checksum: setup.match(/actual_sha=\$\(sha256sum[^\n]+/)![0],
       snoozeVersion: skill(host, 'gstack-upgrade').match(/_SNOOZED_VER=\$[^\n]+/)![0],
       snoozeLevel: skill(host, 'gstack-upgrade').match(/_CUR_LEVEL=\$\(awk[^\n]+/)![0],
-      capture: skill(host, 'health').match(/printf 'ERROR:typecheck[^\n]+/)![0],
-      preview: skill(host, 'design-html').match(/_PORT=\$[^\n]+/)![0],
       title: skill(host, 'context-save').match(/# Bash-side title sanitize\.[^\n]+/)![0],
       cost: skill(host, 'benchmark-models').match(/- A\) Enable judge[^\n]+/)![0],
     };
     expect(actual).toEqual(literals);
     expect(Object.fromEntries(Object.entries(actual).map(([key, value]) => [key, apply(value)]))).toEqual(literals);
-    for (const name of ['gstack-upgrade', 'health', 'design-html', 'context-save', 'benchmark-models']) {
+    for (const name of ['gstack-upgrade', 'health', 'context-save', 'benchmark-models']) {
       const text = skill(host, name);
       expect(text.match(/\$\d+/g), name).toBeNull();
       expect(apply(text)).toBe(text);
@@ -105,18 +101,6 @@ for (const host of ['claude', 'codex'] as const) for (const args of [[], tenArgu
     for (const name of ['gstack-paths', 'gstack-state-root.sh']) writeFileSync(join(bin, name), readFileSync(join(import.meta.dir, '../bin', name)), { mode: 0o755 });
     expect(run(apply(block).replace('{line}', 'UPGRADE_AVAILABLE 1.0.0 1.0.1'), { GSTACK_STATE_ROOT: join(root, '.gstack'), GSTACK_BIN: bin, GSTACK_ROOT: dirname(bin) }).status).toBe(0);
     expect(readFileSync(join(root, '.gstack/update-snoozed'), 'utf8')).toMatch(/^1\.0\.1 2 \d+\n$/);
-  });
-  test(`${label}: health error preserves its diagnostic argument`, () => {
-    const helper = skill(host, 'health').match(/health_capture_error\(\) \{[\s\S]*?\n  \}/)![0];
-    const result = run(apply(helper) + '\nhealth_capture_error log_creation');
-    expect(result.status).toBe(125);
-    expect(result.stderr).toBe('ERROR:typecheck CAPTURE:log_creation\n');
-  });
-  test(`${label}: preview port extracts the address column`, () => {
-    const line = skill(host, 'design-html').split('\n').find(line => line.startsWith('_PORT=$('))!;
-    const result = run(`lsof() { echo 'python3 4242 user 3u IPv4 1 0t0 TCP 127.0.0.1:3456 (LISTEN)'; }\n_SERVER_PID=4242\n${apply(line)}\nprintf '%s' "$_PORT"`);
-    expect(result.status).toBe(0);
-    expect(result.stdout).toBe('3456');
   });
 }
 

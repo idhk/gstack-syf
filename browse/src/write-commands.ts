@@ -12,6 +12,9 @@ import { generatePickerCode } from './cookie-picker-routes';
 import { formatCookieImportResult, parseCookieImportArgs, runCookieImport, validateCookieTarget } from './cookie-import-operation';
 import { validateCookieAuthOptions, validateCookieStorageSupport } from './cookie-auth-verification';
 import { validateNavigationUrl } from './url-validation';
+import { assertSite } from './agent-sites';
+import { untilStopped } from './site-guard';
+import { downloadChecked, followRedirects } from './checked-redirects';
 import { validateOutputPath, validateReadPath } from './path-security';
 import { guardScreenshotPath } from './screenshot-size-guard';
 import * as fs from 'fs';
@@ -23,7 +26,7 @@ import { modifyStyle, undoModification, resetModifications, getModificationHisto
 import { withCdpSession } from './cdp-bridge';
 import { handleDeviceCommand, reassertDevice, refuseWhileDevice } from './device-emulation';
 import { TOUCH_COMMANDS, handleTouchCommand } from './touch-commands';
-import { settleAfterAction } from './action-settle';
+import { isClosed, settleAfterAction } from './action-settle';
 import { markErrorReachedPage } from './error-diagnostics';
 
 /**
@@ -135,6 +138,17 @@ const CLEANUP_SELECTORS = {
   ],
 };
 
+/**
+ * A button can close its own window before Playwright hears back from the mouse
+ * click, which then fails with "closed" although it worked. Its call log says
+ * whether the click was already on its way; a window that closed before that,
+ * or a browser that is gone, stays an error.
+ */
+function closedByClick(page: import('playwright').Page, err: Error): boolean {
+  return isClosed(page) && page.context().browser()?.isConnected() !== false
+    && err.message.includes('page, context or browser has been closed') && err.message.includes('performing click action');
+}
+
 export async function handleWriteCommand(
   command: string,
   args: string[],
@@ -157,7 +171,7 @@ export async function handleWriteCommand(
       // must not leave stale content that could resurrect on a later context recreation.
       session.clearLoadedHtml();
       const normalizedUrl = await validateNavigationUrl(url);
-      const response = await page.goto(normalizedUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+      const response = await untilStopped(page, page.goto(normalizedUrl, { waitUntil: 'domcontentloaded', timeout: 15000 }));
       const status = response?.status() || 'unknown';
       return `Navigated to ${normalizedUrl} (${status})`;
     }
@@ -165,21 +179,21 @@ export async function handleWriteCommand(
     case 'back': {
       if (inFrame) throw new Error('Cannot use back inside a frame. Run \'frame main\' first.');
       session.clearLoadedHtml();
-      await page.goBack({ waitUntil: 'domcontentloaded', timeout: 15000 });
+      await untilStopped(page, page.goBack({ waitUntil: 'domcontentloaded', timeout: 15000 }));
       return `Back → ${page.url()}`;
     }
 
     case 'forward': {
       if (inFrame) throw new Error('Cannot use forward inside a frame. Run \'frame main\' first.');
       session.clearLoadedHtml();
-      await page.goForward({ waitUntil: 'domcontentloaded', timeout: 15000 });
+      await untilStopped(page, page.goForward({ waitUntil: 'domcontentloaded', timeout: 15000 }));
       return `Forward → ${page.url()}`;
     }
 
     case 'reload': {
       if (inFrame) throw new Error('Cannot use reload inside a frame. Run \'frame main\' first.');
       session.clearLoadedHtml();
-      await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+      await untilStopped(page, page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 }));
       return `Reloaded ${page.url()}`;
     }
 
@@ -205,7 +219,7 @@ export async function handleWriteCommand(
           // hatch for any caller that can pick the payload path (e.g., an
           // MCP caller issuing load-html with an attacker-influenced path).
           try {
-            validateReadPath(path.resolve(payloadPath));
+            validateReadPath(payloadPath);
           } catch {
             throw new Error(
               `load-html: --from-file ${payloadPath} must be under ${SAFE_DIRECTORIES.join(' or ')} (security policy). Copy the payload into the project tree or /tmp first.`
@@ -364,6 +378,7 @@ export async function handleWriteCommand(
           }
         });
       } catch (err: any) {
+        if (closedByClick(page, err)) return `Clicked ${selector} → its window closed`;
         // Enhanced error guidance: clicking <option> elements always fails (not visible / timeout)
         const optionCheckTimeoutMs = 500;
         const isOption = 'locator' in resolved
@@ -378,7 +393,7 @@ export async function handleWriteCommand(
         }
         throw err;
       }
-      return `Clicked ${selector} → now at ${page.url()}`;
+      return isClosed(page) ? `Clicked ${selector} → its window closed` : `Clicked ${selector} → now at ${page.url()}`;
     }
 
     case 'fill': {
@@ -726,6 +741,7 @@ export async function handleWriteCommand(
       };
       if (options.domains || options.all) {
         if (options.domains) {
+          options.domains.forEach(domain => assertSite(`https://${domain}/`));
           const targetUrl = validateCookieTarget(target, options.domains[0]);
           if (!options.domains.every(domain => cookieDomainMatches(targetUrl.hostname, '.' + domain))) {
             throw new CookieImportError('The requested cookie domain does not match the current page. Navigate to the target site first.', 'target_mismatch');
@@ -1223,14 +1239,16 @@ export async function handleWriteCommand(
         // Content-Disposition headers, or anti-bot CDN chains where
         // page.request.fetch() can't follow the auth/redirect chain.
         await validateNavigationUrl(url);
-        const downloadPromise = page.waitForEvent('download', { timeout: 60000 });
-        // Use goto with 'commit' wait — the page may redirect to trigger
-        // the download, so 'domcontentloaded' may never fire.
-        page.goto(url, { waitUntil: 'commit', timeout: 30000 }).catch(() => {
-          // Navigation may "fail" because the response is a download,
-          // not a page. The download event handles it.
+        const download = await downloadChecked(bm, page, () => {
+          const downloadPromise = page.waitForEvent('download', { timeout: 60000 });
+          // Use goto with 'commit' wait — the page may redirect to trigger
+          // the download, so 'domcontentloaded' may never fire.
+          page.goto(url, { waitUntil: 'commit', timeout: 30000 }).catch(() => {
+            // Navigation may "fail" because the response is a download,
+            // not a page. The download event handles it.
+          });
+          return downloadPromise;
         });
-        const download = await downloadPromise;
         const failure = await download.failure();
         if (failure) {
           throw new Error(`Download failed: ${failure}`);
@@ -1264,6 +1282,7 @@ export async function handleWriteCommand(
             ? mimeToExt(contentType.split(';')[0].trim())
             : '.bin';
           const finalPath = path.join(TEMP_DIR, `browse-download-${Date.now()}${ext}`);
+          validateOutputPath(finalPath);
           fs.renameSync(tempPath, finalPath);
           const sizeKB = Math.round(buffer.length / 1024);
           return `Downloaded: ${finalPath} (${sizeKB}KB, ${contentType.split(';')[0].trim()})${suggested ? ` [${suggested}]` : ''}`;
@@ -1282,13 +1301,14 @@ export async function handleWriteCommand(
         // returned to the caller (base64) or written to disk where
         // GET /file serves it back.
         await validateNavigationUrl(url);
-        const response = await page.request.fetch(url, { timeout: 30000 });
-        const status = response.status();
-        if (status >= 400) {
-          throw new Error(`Download failed: HTTP ${status} ${response.statusText()}`);
+        const startedAt = Date.now();
+        const response = await page.request.fetch(url, { timeout: 30000, maxRedirects: 0 });
+        const file = await followRedirects(bm, page, response, startedAt);
+        if (file.status >= 400) {
+          throw new Error(`Download failed: HTTP ${file.status} ${file.statusText}`);
         }
-        contentType = response.headers()['content-type'] || 'application/octet-stream';
-        buffer = Buffer.from(await response.body());
+        contentType = file.contentType;
+        buffer = file.body;
         if (buffer.length > 200 * 1024 * 1024) {
           throw new Error('File too large (>200MB).');
         }
@@ -1388,14 +1408,16 @@ export async function handleWriteCommand(
           // must not reach cloud metadata, ULA ranges, or the rest of
           // the blocklist. See url-validation.ts for the full list.
           await validateNavigationUrl(url);
-          const response = await page.request.fetch(url, { timeout: 30000 });
-          if (response.status() >= 400) throw new Error(`HTTP ${response.status()}`);
-          const ct = response.headers()['content-type'] || 'application/octet-stream';
+          const startedAt = Date.now();
+          const response = await page.request.fetch(url, { timeout: 30000, maxRedirects: 0 });
+          const file = await followRedirects(bm, page, response, startedAt);
+          if (file.status >= 400) throw new Error(`HTTP ${file.status}`);
+          const ct = file.contentType;
           const ext = mimeToExt(ct.split(';')[0].trim());
           const filename = `${type}-${String(i + 1).padStart(3, '0')}${ext}`;
           const filePath = path.join(dir, filename);
           validateOutputPath(filePath);
-          const body = Buffer.from(await response.body());
+          const body = file.body;
           try {
             fs.writeFileSync(filePath, body);
           } catch (writeErr: any) {

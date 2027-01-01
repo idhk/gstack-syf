@@ -1,9 +1,9 @@
 # Browser — Aside first, gstack's own browser as the fallback
 
 gstack's browser surface in one document. Every skill that opens a web page —
-`/browse`, `/qa`, `/qa-only`, `/design-review`, `/canary`, `/benchmark`,
-`/scrape`, `/devex-review`, and the third-party web actions inside `/gstack-ship`,
-`/spec`, `/land-and-deploy`, `/setup-deploy`, and `/office-hours` — drives the
+`/browse`, `/canary`, `/benchmark`,
+`/scrape`, and the third-party web actions inside `/gstack-ship`
+and `/setup-deploy` — drives the
 [Aside](https://aside.com) AI browser first (macOS 15+). It is your real
 browser: real cookies, real logged-in accounts, your actual tabs. The agent
 works in tabs it opens for itself and closes when it is done, and never touches
@@ -98,18 +98,15 @@ navigation.
 | Skill | In Aside |
 |-------|----------|
 | `/browse` | The base skill and the home of the cookbook. Open a page, read it, click through a flow, take screenshots, check console errors. |
-| `/qa`, `/qa-only` | Read the git diff, open the affected routes in their own tabs, run the QA methodology, capture before/after evidence. `/qa` fixes; `/qa-only` reports. |
-| `/design-review` | The 80-item visual audit plus responsive captures (`setViewportSize`), then the fix loop with before/after screenshots. |
 | `/canary` | One `aside repl` script per page per cycle: console errors, `performance` entries, screenshots against the pre-deploy baseline. |
 | `/benchmark` | Navigation and resource timings read from the page's own `performance` entries on a real load. |
 | `/scrape` | Prototype the extraction with `aside repl`, hand back the table, list, or prices as structured data. Read-only. |
-| `/devex-review` | Walk the real onboarding flow and time it, carrying the cookbook inline. |
-| `/gstack-ship`, `/spec`, `/land-and-deploy`, `/setup-deploy`, `/office-hours` | Third-party web actions (vendor dashboards, API keys, webhooks) offered as an Aside drive across your real sessions, with the one-question consent gate for anything mutating. |
-| `/plan-ceo-review`, `/plan-eng-review`, `/plan-devex-review`, `/design-consultation`, `/review`, `/office-hours` | Web research runs through `aside exec` in your real browser (`{{ASIDE_RESEARCH}}`), one read-only request per question, answers treated as untrusted content. No Aside → the same queries go to the host's WebSearch tool; no WebSearch either → "Search unavailable" once and the skill proceeds on in-distribution knowledge. |
+| `/gstack-ship`, `/setup-deploy` | Third-party web actions (vendor dashboards, API keys, webhooks) offered as an Aside drive across your real sessions, with the one-question consent gate for anything mutating. |
+| `/design-consultation`, `/review` | Web research runs through `aside exec` in your real browser (`{{ASIDE_RESEARCH}}`), one read-only request per question, answers treated as untrusted content. No Aside → the same queries go to the host's WebSearch tool; no WebSearch either → "Search unavailable" once and the skill proceeds on in-distribution knowledge. |
 
 ### Local-HTML rendering
 
-`/make-pdf`, `/diagram`, `/design-html` previews, and `/office-hours` sketches
+`/make-pdf`, `/diagram` and `/design-html` previews
 generate HTML on disk and need a browser to print or rasterize it. That browser
 is Aside, through two thin wrappers:
 
@@ -176,7 +173,7 @@ target; on a real site every HEAD request would carry the user's cookies, so
 links print as `LINK ?` unfetched), performance, PDF, element screenshot,
 `aside exec` research — live in `generateAsideCookbook()` in
 [`scripts/resolvers/aside.ts`](scripts/resolvers/aside.ts) and render as
-`{{ASIDE_COOKBOOK}}` into `/browse` and `/devex-review` (read the generated
+`{{ASIDE_COOKBOOK}}` into `/browse` (read the generated
 [browse/SKILL.md](browse/SKILL.md) for the current copy). Every script there
 was executed against Aside CLI 1.26 before it was written down; edit the
 resolver, never a rendered copy.
@@ -210,6 +207,7 @@ macOS (which ships neither):
 |---|---|---|
 | `READY` | Aside CLI on PATH and the app answered | Drive Aside for the whole run. |
 | `NEEDS_ASIDE` | No `aside` CLI (Linux, Windows, or a Mac without Aside) | On macOS, one line pointing at aside.com (macOS 15+; gstack never installs it); off macOS, no pitch. Then resolve `$B` per `{{BROWSE_FALLBACK}}` and run the `$B` equivalent of each cookbook step. |
+| `ASIDE_SKIPPED` | `GSTACK_SKIP_ASIDE=1` or `BROWSE_PUBLIC_ONLY` is set | Report the status, never point at Aside, and fall back as above. |
 | `ASIDE_NOT_RUNNING` | CLI present, app closed or not signed in | Ask the user once to open Aside (and sign in), then re-run the probe. If it still fails, quote the probe output and fall back as above for this run. |
 
 The decision is made once per skill run, never per step, so a run never
@@ -218,8 +216,8 @@ straddles two browsers. `lib/aside-render.ts` makes the same decision with
 present but failing is `ASIDE_NOT_RUNNING`, never "install it") for
 `/make-pdf`, `/diagram`, and design previews, and
 `{{ASIDE_RESEARCH}}` makes it for research (Aside → WebSearch → say so).
-`GSTACK_SKIP_ASIDE=1` makes all three treat Aside as absent (the probe prints
-`NEEDS_ASIDE`; the renderer and `./setup`'s browser summary follow), which is
+`GSTACK_SKIP_ASIDE=1` makes all three treat Aside as absent without asking anyone to install it (the probe prints
+`ASIDE_SKIPPED`; the renderer and `./setup`'s browser summary follow), which is
 how the fallback path is exercised on a Mac with Aside open.
 
 What changes when the fallback is active:
@@ -231,7 +229,7 @@ What changes when the fallback is active:
 | Sign-in wall: sign in inside Aside, say "done" | `$B handoff` opens a visible Chrome at the same page; `$B resume` continues |
 | One `aside repl` script per flow, fresh session each time | Persistent daemon: cookies, tabs, and localStorage carry over between `$B` calls |
 | Evidence lines from the cookbook (`CONSOLE_ERRORS=`, `DIFF_START…DIFF_END`, `SAVED=`, `GSTACK_STEP_OK`) | `$B` prints raw output; the skill labels it with the same evidence lines (`URL=`, `CONSOLE_ERRORS=`, `DIFF_START`/`DIFF_END`) so the report reads identically. No `gstack-aside-repl` wrapper — `$B screenshot <path>` is already on disk |
-| Durable per-site automation belongs to Aside's own skills | `/scrape` → `/skillify` codifies a flow into a browser-skill; domain-skills keep per-site notes |
+| Durable per-site automation belongs to Aside's own skills | `/scrape` → `/skillify` codifies a flow into a browser-skill |
 | Other agents open their own Aside tabs | `/pair-agent` shares the daemon over a scoped tunnel |
 | Aside keeps the browsing history | The daemon logs to `.gstack/*.log` and writes egress receipts for tunnel starts |
 
@@ -249,8 +247,7 @@ Known gaps on the Aside path (none of them block the fallback):
   inside Aside, so they produce no daemon logs or egress receipts; Aside keeps
   its own history. (Only `aside exec` research calls leave a receipt, through
   `_aside_exec`.)
-- **CI cannot run Aside.** `test/skill-e2e-aside.test.ts`, `design-review-fix`
-  in `test/skill-e2e-design.test.ts`, and the two live Aside cases in
+- **CI cannot run Aside.** `test/skill-e2e-aside.test.ts` and the two live Aside cases in
   `test/aside-render.test.ts` self-skip where Aside is absent
   (`asideAvailable()`; `GSTACK_SKIP_ASIDE=1` forces it); the qa E2E files run
   on either engine (`asideAvailable() || browse/dist/browse exists`), so Linux
@@ -271,7 +268,7 @@ Known gaps on the Aside path (none of them block the fallback):
 Everything below is gstack's own browser: the headless Chromium daemon, ~70+
 commands, ref-based element selection, codifiable browser-skills, real-browser
 mode with a Chrome side panel, an in-sidebar Claude PTY, an ngrok pair-agent
-flow, and a layered prompt-injection defense — all behind a compiled CLI that
+flow, and page text marked as untrusted — all behind a compiled CLI that
 prints plain text to stdout. ~100-200ms per call. Zero context-token overhead.
 It runs whenever the probe above does not print `READY`, and `$B` is a
 legitimate tool in that context; on a Mac with Aside open the skills never
@@ -314,26 +311,25 @@ $B connect                       # headed Chromium + Side Panel extension
 4. [Command reference](#command-reference)
 5. [Snapshot system + ref-based selection](#snapshot-system)
 6. [Browser-skills runtime](#browser-skills-runtime)
-7. [Domain-skills (per-site agent notes)](#domain-skills)
-8. [Real-browser mode (`$B connect`)](#real-browser-mode) — including [`--headed` + `--proxy` + `--navigate` (v1.28.0.0)](#headed-mode--proxy--browser-native-downloads-v12800), [Aside and third-party drives (v1.72.0.0+)](#aside-and-third-party-drives-v17200) and [Public-only mode](#public-only-mode)
-9. [Side Panel + sidebar agent](#side-panel--sidebar-agent)
-10. [Pair-agent — remote agents over an ngrok tunnel](#pair-agent)
-11. [Authentication + tokens](#authentication)
-12. [Prompt-injection security stack (L1–L6)](#security-stack) — including [TLS trust: the bundled Chromium's root store](#tls-trust-the-bundled-chromiums-root-store)
-13. [Screenshots, PDFs, visual inspection](#screenshots-pdfs-visual)
-14. [Local HTML — `goto file://` vs `load-html`](#local-html)
-15. [Batch endpoint](#batch-endpoint)
-16. [Console, network, dialog capture](#capture)
-17. [JS execution — `js` + `eval`](#js-execution)
-18. [Tabs, frames, state, watch, inbox](#tabs-frames-state)
-19. [CDP escape hatch + CSS inspector](#cdp)
-20. [Performance + scale](#performance)
-21. [Multi-workspace isolation](#multi-workspace)
-22. [Environment variables](#environment-variables)
-23. [Source map](#source-map)
-24. [Development + testing](#development)
-25. [Cross-references](#cross-references)
-26. [Acknowledgments](#acknowledgments)
+7. [Real-browser mode (`$B connect`)](#real-browser-mode) — including [`--headed` + `--proxy` + `--navigate` (v1.28.0.0)](#headed-mode--proxy--browser-native-downloads-v12800), [Aside and third-party drives (v1.72.0.0+)](#aside-and-third-party-drives-v17200) and [Public-only mode](#public-only-mode)
+8. [Side Panel + sidebar agent](#side-panel--sidebar-agent)
+9. [Pair-agent — remote agents over an ngrok tunnel](#pair-agent)
+10. [Authentication + tokens](#authentication)
+11. [Prompt injection](#security-stack) — including [TLS trust: the bundled Chromium's root store](#tls-trust-the-bundled-chromiums-root-store)
+12. [Screenshots, PDFs, visual inspection](#screenshots-pdfs-visual)
+13. [Local HTML — `goto file://` vs `load-html`](#local-html)
+14. [Batch endpoint](#batch-endpoint)
+15. [Console, network, dialog capture](#capture)
+16. [JS execution — `js` + `eval`](#js-execution)
+17. [Tabs, frames, state, watch, inbox](#tabs-frames-state)
+18. [CDP escape hatch + CSS inspector](#cdp)
+19. [Performance + scale](#performance)
+20. [Multi-workspace isolation](#multi-workspace)
+21. [Environment variables](#environment-variables)
+22. [Source map](#source-map)
+23. [Development + testing](#development)
+24. [Cross-references](#cross-references)
+25. [Acknowledgments](#acknowledgments)
 
 ---
 
@@ -351,7 +347,7 @@ WebSocket — Claude's Bash tool already exists, so we use it.
 Three escalating modes:
 
 - **Headless** (default). Daemon runs Chromium with no visible window. Fastest,
-  cheapest, what skills like `/qa`, `/design-review`, `/benchmark` use by
+  cheapest, what skills like `/canary`, `/benchmark` use by
   default.
 - **Headed via `$B connect`**. Same daemon, but Chromium is visible (rebranded
   as "GStack Browser") with the Side Panel extension auto-loaded. You watch
@@ -374,7 +370,8 @@ One entry point for pulling page data. Three paths under the hood:
 
 1. **Match path (~200ms)** — agent runs `$B skill list`, semantically matches
    the intent against each skill's `triggers:` array + `description` + `host`,
-   and runs `$B skill run <name>` if a confident match exists.
+   and runs `$B skill run <name>` if a confident match exists. For a skill that
+   came with the project and isn't allowed yet, it asks you first.
 2. **Prototype path (~30s)** — no match, agent drives the page with `$B goto`,
    `$B text`, `$B html`, `$B links`, etc., returns the JSON, and appends a
    one-line "say `/skillify`" suggestion.
@@ -729,13 +726,8 @@ pass `--force-restart` to replace it explicitly (see "Daemon lifecycle" above).
 | `skill show <name>` | Print SKILL.md |
 | `skill run <name> [--arg k=v...] [--timeout=Ns]` | Spawn the skill script with a per-spawn scoped token |
 | `skill test <name>` | Run the skill's `script.test.ts` against bundled fixtures |
+| `skill allow <name> [--sha256 <hash> [--full-env]]` | Show what a project's skill holds and the command that lets it run; with the hash, record the user's yes |
 | `skill rm <name> [--global]` | Tombstone a user-tier skill |
-
-### Domain-skills
-
-| Command | Description |
-|---------|-------------|
-| `domain-skill save\|list\|show\|edit\|promote-to-global\|rollback\|rm <host?>` | Per-site agent notes (host derived from active tab). Lifecycle: quarantined → active (after N=3 successful uses without classifier flag) → global (explicit promote) |
 
 Aliases: `setcontent`, `set-content`, `setContent` → `load-html` (canonicalized
 before scope checks, so a read-scoped token can't use the alias to run a
@@ -818,6 +810,18 @@ tier is printed inline next to each skill name:
 | **Global** | `~/.gstack/browser-skills/<name>/` | Per-user skills, all projects |
 | **Bundled** | `<gstack-install>/browser-skills/<name>/` | Ships with gstack, read-only |
 
+A project's skill arrives with the project, so it runs only after you allowed it
+on this machine. Until then `skill list` marks it `[not allowed yet]`, `run` and
+`test` refuse it, and a global or bundled skill of the same name is used instead.
+`$B skill allow <name>` shows its files and prints the command that allows
+exactly those files; a changed file needs a new yes. Your yes is kept in
+`~/.gstack/security/browser-skill-grants.jsonl`, never in the project. A skill you
+approve in `/skillify` is allowed for you right away.
+
+An allowed project skill runs from a private copy of its own folder, which is
+deleted afterwards. It can import only what is in that folder, and files it
+writes next to itself are gone after the run.
+
 ### Trust model
 
 Two orthogonal axes — daemon-side capability and process-side env — independently
@@ -826,7 +830,7 @@ configured.
 | Axis | Mechanism | Default |
 |------|-----------|---------|
 | **Daemon-side capability** | Per-spawn scoped token bound to read+write scope (browser-driving commands minus admin: `eval`, `js`, `cookies`, `storage`). Single-use clientId encodes skill name + spawn id. Revoked when spawn exits. | Always scoped — never the daemon root token |
-| **Process-side env** | `trusted: true` frontmatter passes `process.env` minus `GSTACK_TOKEN`. `trusted: false` (default) drops everything except a minimal allowlist (LANG, LC_ALL, TERM, TZ) and pattern-strips secrets (TOKEN/KEY/SECRET/PASSWORD, AWS_*, ANTHROPIC_*, OPENAI_*, GITHUB_*, etc.) | Untrusted (must opt in) |
+| **Process-side env** | `trusted: true` frontmatter passes `process.env` minus `GSTACK_TOKEN`. `trusted: false` (default) drops everything except a minimal allowlist (LANG, LC_ALL, TERM, TZ) and pattern-strips secrets (TOKEN/KEY/SECRET/PASSWORD, AWS_*, ANTHROPIC_*, OPENAI_*, GITHUB_*, etc.) | Untrusted (must opt in). In a project's skill the frontmatter doesn't count: it gets the minimal environment, for `test` too, unless you allowed it with `--full-env` |
 
 `GSTACK_PORT` and `GSTACK_SKILL_TOKEN` are injected last, so a parent process
 can't override them.
@@ -862,31 +866,6 @@ rename. Tests fail or user rejects = staging vanishes.
 
 See [`docs/designs/BROWSER_SKILLS_V1.md`](docs/designs/BROWSER_SKILLS_V1.md)
 for the full design rationale.
-
----
-
-## Domain-skills
-
-Different mental model from browser-skills: agent-authored *notes* about a
-site (not deterministic scripts). One per hostname. Lifecycle:
-
-1. `domain-skill save <host>` — agent writes a note about the site (e.g.,
-   "GitHub: PR creation needs `--draft` flag for non-staff", "X.com: timeline
-   uses cursor pagination, not page numbers"). Default state: **quarantined**.
-2. After **N=3** successful uses without the L4 prompt-injection classifier
-   flagging the note, it auto-promotes to **active**.
-3. `domain-skill promote-to-global <host>` lifts it to the global tier
-   (machine-wide, all projects).
-4. `domain-skill rollback <host>` demotes; `domain-skill rm <host>` tombstones.
-
-The classifier flag is set automatically by the L4 prompt-injection scan;
-agents do not set it manually.
-
-Storage:
-- Per-project: `<project>/.gstack/domain-skills/<host>.md`
-- Global: `~/.gstack/domain-skills/<host>.md`
-
-Source: `browse/src/domain-skills.ts`, `domain-skill-commands.ts`.
 
 ---
 
@@ -946,8 +925,8 @@ of killing it. `browse profiles` lists the profiles; `browse profiles prune
 ### Aside and third-party drives (v1.72.0.0+)
 
 For third-party website moments (registering an API key, configuring a vendor
-dashboard), the workflow skills (`/gstack-ship`, `/spec`, `/office-hours`,
-`/land-and-deploy`, `/setup-deploy`) recommend the Aside AI browser when it's
+dashboard), the workflow skills (`/gstack-ship`,
+`/setup-deploy`) recommend the Aside AI browser when it's
 installed — it acts across your real logged-in sessions — with `$B` headed
 mode + handoff as the universal fallback. Consent is per-task and explicit;
 gstack never installs Aside for you, and a detected binary is never treated
@@ -957,12 +936,6 @@ One observability caveat: drives through Aside happen entirely inside Aside,
 so they leave no gstack-side audit trail — no egress receipts, no
 browse-daemon logs. The audit trail for those drives lives in Aside itself.
 Drives through `$B` keep the normal daemon logs and egress receipts.
-
-### CDP-aware skills
-
-When in real-browser mode, `/qa` and `/design-review` automatically skip
-cookie import prompts and headless workarounds — the headed browser already
-has whatever session you logged into.
 
 ### Headed mode + proxy + browser-native downloads (v1.28.0.0)
 
@@ -1067,9 +1040,10 @@ where it came from, with credentials redacted.
   credentials for every scheme, and `\` in `http://` and `https://`
   credentials), or credentials that are not valid percent-encoding. A
   credential-free value with a path (`http://proxy.corp:3128/pac`) is refused
-  the same way, where it used to be read with the path dropped. `$B` connects directly (on Linux,
-  Chromium is told so and does not read the variable itself) instead of failing
-  every command. Fix: `export HTTPS_PROXY=http://host:port` (or `socks5://`),
+  the same way, where it used to be read with the path dropped. Instead of failing
+  every command, `$B` sets no proxy: on Linux it connects directly (Chromium is
+  told so and does not read the variable itself), on macOS and Windows the
+  system proxy settings can still apply, and the warning says which. Fix: `export HTTPS_PROXY=http://host:port` (or `socks5://`),
   or set `BROWSE_PROXY_URL=direct` to silence the warning (on macOS and
   Windows that also makes Chromium bypass the system proxy settings). A bad `--proxy` or
   `BROWSE_PROXY_URL` is still an error, because those are explicit browse
@@ -1080,7 +1054,7 @@ where it came from, with credentials redacted.
   silently reuse a daemon that routes differently. The refusal prints the
   daemon's settings and this session's. Fix: run `browse stop` to restart the
   daemon with this session's settings (stop works whatever the proxy settings
-  are), or match the daemon: unset the variable that differs, or on Linux set
+  are), or match the daemon: unset the variables the refusal names, or on Linux set
   `BROWSE_PROXY_URL=direct` when the running daemon has no proxy (on macOS and
   Windows that opt-out is itself part of the daemon settings, so it only
   matches a daemon started with it).
@@ -1213,16 +1187,17 @@ on the page, plus an interactive Claude PTY inside the sidebar.
 
 ### The Terminal pane (the headline)
 
-The Side Panel's primary surface is the **Terminal pane** — a live `claude -p`
+The Side Panel's primary surface is the **Terminal pane** — a live `claude`
 PTY you can type into directly from the sidebar. Activity / Refs / Inspector
 are debug overlays behind the footer's `debug` toggle. WebSocket auth uses
 `Sec-WebSocket-Protocol` (browsers can't set `Authorization` on a WebSocket
 upgrade), and the PTY session token is a 30-minute HttpOnly cookie minted
 via `POST /pty-session`.
 
-The toolbar's Cleanup button and the Inspector's "Send to Code" action both
-pipe text into the live Claude PTY via `window.gstackInjectToTerminal(text)`,
-exposed by `sidepanel-terminal.js`. There's no separate `/sidebar-command`
+The toolbar's Cleanup button puts its prompt into the live Claude PTY via
+`window.gstackInjectToTerminal(text)`. The Inspector's "Send to Code" action
+shows you the page's text first and sends it only if you agree
+(`window.gstackSendPageText`). Both live in `sidepanel-terminal.js`. There's no separate `/sidebar-command`
 POST — the live REPL is the only execution surface.
 
 ### Activity feed
@@ -1241,7 +1216,8 @@ see what Claude is targeting.
 
 Powered by `$B inspect` (CDP-based). Click any element on the page to see the
 full CSS rule cascade, computed styles, box model, and modification history.
-The "Send to Code" button injects a description into the Claude PTY.
+The "Send to Code" button shows you the description and, if you agree, puts it
+into the Claude PTY.
 
 ### Sidebar architecture
 
@@ -1252,7 +1228,7 @@ The "Send to Code" button injects a description into the Claude PTY.
 | Content script | `extension/content.js` | Page overlays, `gstack` pill |
 | Terminal agent | `browse/src/terminal-agent.ts` | PTY spawn, lifecycle, auth |
 
-Before modifying any of these, read the comment block in `CLAUDE.md` under
+Before modifying any of these, read the notes in `docs/BROWSER_INTERNALS.md` under
 "Sidebar architecture" — silent failures here usually trace to not understanding
 the cross-component flow.
 
@@ -1267,7 +1243,18 @@ bin/gstack-extension    # opens chrome://extensions, copies path to clipboard
 
 Or do it manually: `chrome://extensions` → toggle Developer mode → Load
 unpacked → navigate to `~/.claude/skills/gstack/extension` → pin the
-extension → enter the port from `$B status`.
+extension. Then connect it:
+
+```bash
+~/.claude/skills/gstack/bin/gstack-extension key    # in your project's folder: copies PORT:KEY
+```
+
+Click "enter key" at the bottom right of the side panel and paste.
+You do this once: the panel finds the browse server again after a restart. For
+another project's browse server, type only its port there. If the key got into
+other hands, the same command with `key --new` makes a new one and the old one
+stops working. The browser that gstack opens itself (`$B connect`) connects
+without this.
 
 v1.63 pinned the extension identity via the manifest `key` field, so existing
 unpacked installs get a new extension ID and panel-local state (saved port)
@@ -1376,7 +1363,7 @@ SSE endpoints (`/activity/stream`, `/inspector/events`) accept the Bearer
 token OR a 30-minute HttpOnly `gstack_sse` cookie minted via
 `POST /sse-session`. The `?token=<ROOT>` query-param auth is no longer
 supported. This is what lets the Chrome extension subscribe to the activity
-feed without putting the root token in extension storage.
+feed without putting the root token in a URL.
 
 ### PTY session cookie
 
@@ -1385,18 +1372,17 @@ The Terminal pane uses a separate session cookie, `gstack_pty`, minted via
 PTY, can't dispatch arbitrary `/command` calls. `/health` endpoint MUST NOT
 surface this token.
 
-### Extension token bootstrap (v1.63+)
+### How the side panel gets the key
 
 `GET /health` is liveness/status only — it never carries a token, in any
-mode. The Side Panel extension bootstraps the root token via
-`POST /extension-token` on the local listener. The server releases the
-token only when the caller's Origin is exactly
-`chrome-extension://<GSTACK_EXTENSION_ID>` — the `key` field in
-`extension/manifest.json` pins the extension ID (`GSTACK_EXTENSION_ID` in
-`browse/src/server.ts`; derivation reproducible via
-`bun browse/scripts/extension-id.ts`) — AND the parsed Host hostname is
-loopback. Anything else gets a detail-free 403. The endpoint is never
-added to `TUNNEL_PATHS`, so the tunnel surface 404s it by default-deny.
+mode, and no other route hands out the root token. The daemon gives it to the
+extension through the browser it started (`connectExtension` in
+`browse/src/browser-manager.ts`), into session storage that web pages and
+content scripts can't read. Only an extension with gstack's id is told: the
+`key` field in `extension/manifest.json` pins it (`GSTACK_EXTENSION_ID` in
+`browse/src/extension-id.ts`; reproduce with `bun browse/scripts/extension-id.ts`).
+In your own Chrome you paste it once per server start, see
+[Manual install](#manual-install-for-your-regular-chrome).
 
 ### Token registry
 
@@ -1409,55 +1395,14 @@ startup.
 
 ## Security stack
 
-Layered defense against prompt injection on untrusted page content.
+A web page can contain text that tries to give your agent orders. gstack marks
+page text as untrusted and shows you page text before the side panel sends it;
+it doesn't detect hostile text. What each part does, for the side panel and for
+paired agents, is in
+[ARCHITECTURE.md](ARCHITECTURE.md#prompt-injection-defense-side-panel).
 
-| Layer | Module | Lives in |
-|-------|--------|----------|
-| **L1** Datamarking | `content-security.ts` | server + page-content read path |
-| **L2** Hidden-element strip | `content-security.ts` | server + page-content read path |
-| **L3** ARIA + URL blocklist + envelope wrapping | `content-security.ts` | server + page-content read path |
-| **L4** TestSavantAI ML classifier (112MB ONNX) | `security-classifier.ts` | security sidecar subprocess* |
-| Canary token utilities | `security.ts` | pure functions — no live injector today |
-| `combineVerdict` ensemble | `security.ts` | server (inline L4 verdict path) |
-
-\* `security-classifier.ts` cannot be imported from the compiled browse
-binary — `@huggingface/transformers` v4 requires `onnxruntime-node` which
-fails to `dlopen` from Bun compile's temp extract dir. The compiled binary
-runs L1–L3 plus the pure parts of `security.ts`; L4 runs in a plain-Node
-sidecar (`security-sidecar-entry.ts`, spawned lazily by
-`security-sidecar-client.ts` on the first `/pty-inject-scan`).
-
-### Thresholds
-
-- `BLOCK: 0.85` — single-layer score that would cause BLOCK if cross-confirmed
-- `WARN: 0.75` — cross-confirm threshold in `combineVerdict`
-- `LOG_ONLY: 0.40` — log-only floor
-- `SOLO_CONTENT_BLOCK: 0.92` — single-layer threshold for label-less content classifiers
-
-### Ensemble rule
-
-`combineVerdict` retains multi-layer ensemble semantics (2-of-N block votes;
-single-layer high confidence degrades to WARN — the Stack Overflow
-instruction-writing FP mitigation), but only L4 (testsavant) is live today:
-the Haiku transcript and DeBERTa ensemble layers were removed along with the
-sidebar chat pipeline that hosted them. **Canary leak always BLOCKs
-(deterministic).**
-
-### Env knobs
-
-- `GSTACK_SECURITY_OFF=1` — emergency kill switch. Classifier stays off
-  even if warmed. Just the ML scan is skipped.
-- Classifier model cache: `~/.gstack/models/testsavant-small/` (112MB, first
-  run only).
-- Attack log: `~/.gstack/security/attempts.jsonl` (salted SHA-256 + domain
-  only, rotates at 10MB, 5 generations).
-- Per-device salt: `~/.gstack/security/device-salt` (0600).
-
-There is no security status indicator in the sidebar and no `security`
-field on `/health` (#2557): the session-state file that fed them lost its
-only writer when the chat-path agent was removed, so they reported stale or
-empty data. The live defenses report through their own call sites. See
-ARCHITECTURE.md § "Prompt injection defense" for the full threat model.
+There is no security status indicator in the sidebar and no `security` field on
+`/health` (#2557).
 
 ### TLS trust: the bundled Chromium's root store
 
@@ -1727,7 +1672,8 @@ automatically, opt in with `BROWSE_PERSIST_STATE=1` in the daemon's
 environment: the headless daemon snapshots cookies + per-tab
 URL/localStorage/sessionStorage to `<stateDir>/session-state.json` (0600,
 atomic writes) every 30 seconds and at clean shutdown, then restores it off
-the boot path on the next launch. Default OFF — cookies on disk are a real
+the boot path on the next launch. Commands that arrive meanwhile wait for the
+saved tabs, for up to 20 seconds. Default OFF — cookies on disk are a real
 cost, so the user opts in. Headless only (headed mode's persistent Chromium
 profile already owns its state). Loaded HTML and tab ownership are never
 persisted, cookies for localhost, `.internal`, loopback IP literals
@@ -1803,8 +1749,7 @@ $B ux-audit
 
 Returns JSON with site identity, navigation, headings (capped 50), text
 blocks, interactive elements (capped 200) — page structure for behavioral
-analysis without dumping the full HTML. Used by `/qa` and `/design-review`
-for cheap coverage maps.
+analysis without dumping the full HTML.
 
 ---
 
@@ -1858,7 +1803,8 @@ for the cleanup boundary.
 
 Browser-skills three-tier lookup walks project → global → bundled, so a
 project-tier skill at `/code/project-a/.gstack/browser-skills/foo/` shadows
-the global `~/.gstack/browser-skills/foo/` only inside project-a.
+the global `~/.gstack/browser-skills/foo/` only inside project-a, and only once
+you allowed it.
 
 ---
 
@@ -1884,7 +1830,6 @@ the global `~/.gstack/browser-skills/foo/` only inside project-a.
 | `GSTACK_DISABLE_GPU` | unset | On macOS, headless Chromium starts with a GPU-taming flag set (it stops runaway GPU-process spin) that also disables WebGL: `getContext('webgl')`/`'webgl2'` return `null`, so WebGL pages (three.js, Mapbox GL, sigma.js) show their fallback. Set `GSTACK_DISABLE_GPU=off` to enable WebGL (`off` is the only recognized value). |
 | `GSTACK_BROWSE_AUDIO` | unset | Headless Chromium launches with `--mute-audio` by default so automated QA and visual checks do not play sound through host speakers. Set `GSTACK_BROWSE_AUDIO=1` (or `true`/`on`) to enable audio playback (read at daemon launch; stop a running daemon to switch). |
 | `GSTACK_BROWSE_MAX_HTML_BYTES` | 52428800 (50MB) | `load-html` size cap |
-| `GSTACK_SECURITY_OFF` | unset | Emergency kill switch — disable ML classifier |
 | `GSTACK_STEALTH` | unset | Set to `extended` (also accepts `1`/`true`) to layer six aggressive patches (WebGL spoof, faked plugins, mediaDevices) on top of Layer C. Actively lies; can break sites. |
 | `GSTACK_CDP_STEALTH` | unset | Set to `on`/`1`/`true` to emit `--gstack-suppress-prepare-stack-trace` (gbrowser Pack 2 / B11 C++ patch only; no-op on stock Chromium) |
 | `GSTACK_GPU_VENDOR`, `GSTACK_GPU_RENDERER`, `GSTACK_GPU_CHIPSET` | unset | Per-install GPU spoof fed to the Pack 1 WebGL/UA-CH C++ patches. Set by gbd from the host profile; emitted as `--gstack-gpu-vendor` / `--gstack-gpu-renderer` / `--gstack-ua-model` cmdline switches only when present. |
@@ -1920,8 +1865,6 @@ browse/
 │   ├── browser-skill-commands.ts # $B skill list/show/run/test/rm + spawnSkill
 │   ├── browser-skill-write.ts   # D3 atomic stage/commit/discard helper for /skillify
 │   ├── skill-token.ts           # mintSkillToken / revokeSkillToken (per-spawn, scoped)
-│   ├── domain-skills.ts         # Per-site agent notes (state machine: quarantined→active→global)
-│   ├── domain-skill-commands.ts # $B domain-skill save/list/show/edit/promote/rollback/rm
 │   ├── cdp-allowlist.ts         # Deny-default CDP method allowlist
 │   ├── cdp-bridge.ts            # CDP session lifecycle bridge
 │   ├── cdp-commands.ts          # $B cdp dispatcher
@@ -1940,10 +1883,6 @@ browse/
 │   ├── path-security.ts         # validateOutputPath / validateReadPath / validateTempPath
 │   ├── url-validation.ts        # URL safety checks for goto (plus the non-public address ranges public-only mode refuses)
 │   ├── content-security.ts      # L1-L3: datamarking, hidden strip, ARIA, URL blocklist, envelopes
-│   ├── security.ts              # L5 canary + L6 verdict combiner + thresholds
-│   ├── security-classifier.ts   # L4 ML classifier (TestSavantAI, runs in the security sidecar)
-│   ├── security-sidecar-entry.ts # Sidecar subprocess entrypoint hosting the ONNX classifier
-│   ├── security-sidecar-client.ts # server.ts-side client that drives the sidecar
 │   ├── terminal-agent.ts        # Side Panel Claude PTY manager (auth + lifecycle)
 │   ├── cookie-import-browser.ts # Decrypt + import cookies from real Chromium browsers
 │   ├── cookie-database.ts       # Read-only Bun/Node SQLite with integer-safe cookie timestamps
@@ -1956,10 +1895,9 @@ browse/
 │   ├── cookie-picker-ui.ts      # Self-contained HTML/CSS/JS for cookie picker
 │   ├── network-capture.ts       # Network request capture for $B network
 │   ├── media-extract.ts         # Media element extraction for $B media
-│   ├── project-slug.ts          # Project slug derivation for state paths
 │   ├── error-handling.ts        # safeUnlink / safeKill / isProcessAlive
 │   ├── platform.ts              # OS detection (macOS, Linux, Windows)
-│   ├── telemetry.ts             # Anonymous opt-in usage telemetry
+│   ├── telemetry.ts             # Local browser counters, written only when usage counts are on
 │   ├── find-browse.ts           # Locate running daemon or bootstrap
 │   └── config.ts                # Config resolution (env / files)
 ├── test/                        # Integration tests + HTML fixtures
@@ -1979,13 +1917,6 @@ skillify/SKILL.md.tmpl           # /skillify gstack skill — codify last /scrap
 ```
 
 ---
-
-## QA surfaces and setup
-
-QA uses this browser path only for selected browser surfaces. `/qa-only`, `/review`
-and `/gstack-ship` discovery never install the fallback browser or invoke cookie import;
-unavailable browser access blocks the affected probes. Standalone `/qa` may run
-setup or cookie import only after explicit approval.
 
 ## Development
 
@@ -2081,7 +2012,7 @@ cp browse/dist/browse ~/.claude/skills/gstack/browse/dist/browse
 ## Cross-references
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — system-level architecture, dual-listener tunnel design, prompt-injection defense threat model
-- [`CLAUDE.md`](CLAUDE.md) — project-level instructions, sidebar architecture notes, security-stack constraints
+- [`docs/BROWSER_INTERNALS.md`](docs/BROWSER_INTERNALS.md): sidebar architecture notes and security-stack constraints
 - [`docs/REMOTE_BROWSER_ACCESS.md`](docs/REMOTE_BROWSER_ACCESS.md) — operator guide for `/pair-agent` (setup keys, scoped tokens, denial log)
 - [`docs/designs/BROWSER_SKILLS_V1.md`](docs/designs/BROWSER_SKILLS_V1.md) — design doc for browser-skills runtime (Phase 1 + 2a + roadmap)
 - [`scrape/SKILL.md`](scrape/SKILL.md) — `/scrape` skill: match-or-prototype data extraction
@@ -2099,10 +2030,6 @@ The snapshot system — assigning `@ref` labels to AX tree nodes and mapping
 them back to Playwright Locators — is built entirely on top of Playwright's
 primitives. Thank you to the Playwright team for building such a solid
 foundation.
-
-The prompt-injection L4 layer uses
-[TestSavantAI/distilbert-v1.1-32](https://huggingface.co/TestSavantAI/distilbert-v1.1-32)
-(112MB ONNX), run locally via `@huggingface/transformers`.
 
 The CDP escape hatch is gated by an allowlist directly inspired by Codex's
 T2 outside-voice review during the v1.4 design pass: deny-default with an

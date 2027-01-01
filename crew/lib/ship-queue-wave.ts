@@ -25,7 +25,8 @@ import { EXIT, formatResult } from '../../lib/headless-artifacts';
 import { RESULT_CODES } from '../../lib/result-codes';
 import { versionAtRef } from '../../lib/restamp';
 import { globToRegExp, type ShipPolicy } from '../../lib/ship-policy';
-import { unresolvedCapStopAt } from '../../lib/branch-review-rounds';
+import { landRefusal } from '../../lib/land-check';
+import { allSkipped } from '../../lib/ci-verdict';
 import { ciAtHead, type QueueContext } from '../../lib/ship-queue';
 import { guardVorfluxComment, isVorfluxHost } from '../../lib/vorflux-guard';
 import { git, sha256, type QueueFailure } from './ship-queue-gate';
@@ -186,8 +187,8 @@ function constituentProblem(ctx: QueueContext, pr: string, pin: string, prefetch
   if (info.state !== 'OPEN') return { failure: fail('QUEUE_WAVE_MOVED', `#${pr} is ${info.state.toLowerCase()}; a wave carries open PRs only`) };
   if (info.baseRefName && info.baseRefName !== ctx.base) return { failure: fail('QUEUE_WAVE_MOVED', `#${pr} targets ${info.baseRefName}, not ${ctx.base}; a stacked PR would carry its parent's commits into the wave`) };
   if (info.headRefOid !== pin) return { failure: fail('QUEUE_WAVE_MOVED', `#${pr} moved: pinned ${short(pin)}, head is now ${short(info.headRefOid)}`) };
-  const stop = unresolvedCapStopAt(ctx.repoRoot, process.env, { branch: info.headRefName, requireBranch: true, head: info.headRefOid, body: info.body ?? '', base: ctx.base });
-  if (stop.blocked) return { failure: fail('QUEUE_NOT_READY', stop.reason) };
+  const refused = landRefusal(ctx, pr, pin);
+  if (refused) return { failure: refused };
   return null;
 }
 
@@ -286,11 +287,12 @@ export function wavePlan(ctx: QueueContext, o: { trigger: number; min: number; m
     const info = prInfo(ctx, r.pr);
     if ('error' in info) { unreadable.push(`#${r.pr} (${info.error})`); continue; }
     if (info.state !== 'OPEN' || info.headRefOid !== r.head || info.isCrossRepository || info.headRefName.startsWith('wave/')) continue;
-    const planStop = unresolvedCapStopAt(ctx.repoRoot, process.env, { branch: info.headRefName, requireBranch: true, head: info.headRefOid, body: info.body ?? '', base: ctx.base });
-    if (planStop.blocked) { lines.push(`HELD: #${r.pr} (${planStop.reason}; left out until hold or stop lock is resolved)`); continue; }
+    const refused = landRefusal(ctx, r.pr, r.head);
+    if (refused?.code === 'QUEUE_PROOF_MISSING') { unreadable.push(`#${r.pr} (${refused.message})`); continue; }
+    if (refused) { lines.push(`HELD: #${r.pr} (${refused.message}; left out until that is settled)`); continue; }
     const ci = ciAtHead(ctx, r.head);
     if (ci.line.startsWith('unknown')) { unreadable.push(`#${r.pr} (CI ${ci.line})`); continue; }
-    if (!ci.green) { lines.push(`NOT_GREEN: #${r.pr} (${ci.line}; left out until CI is green at the READY head)`); continue; }
+    if (!ci.green) { lines.push(`NOT_GREEN: #${r.pr} (${ci.skipped ? `${ci.line}; ${allSkipped(r.head)}` : ci.line}; left out until CI is green at the READY head)`); continue; }
     if (!ensureCommit(env, r.head, r.pr)) { unreadable.push(`#${r.pr} (head ${short(r.head)} not fetchable)`); continue; }
     const onBase = mergeStep(env.ctx.repoRoot, `${env.remote}/${env.ctx.base}`, r.head, env.policy.policy);
     if ('conflicts' in onBase && onBase.conflicts.some(f => f.startsWith('('))) { unreadable.push(`#${r.pr} (merge onto ${env.ctx.base} unreadable: ${onBase.conflicts.join(', ')})`); continue; }

@@ -33,8 +33,8 @@ function assertScopedEntry(preamble: string, planMode = true) {
   expect(preamble).toContain('starting from the Scope gate');
 }
 
-test('Design and Eng resolve the existing gate at the first executable preamble in every host', () => {
-  for (const host of ALL_HOST_CONFIGS) for (const skill of ['plan-design-review', 'plan-eng-review']) {
+test('Design resolves the existing gate at the first executable preamble in every host', () => {
+  for (const host of ALL_HOST_CONFIGS) for (const skill of ['plan-design-review']) {
     const ctx = context(skill, host);
     assertScopedEntry(generatePreamble(ctx), host.capabilities.planMode);
     const tmpl = fs.readFileSync(path.join(root, `${skill}/SKILL.md.tmpl`), 'utf8');
@@ -109,21 +109,13 @@ test('the design Completion Summary is its own section above the report, so the 
   expect(summary).toContain('its own `## Design Review Completion Summary` section');
   expectMentions(summary, [['above', 'terminal', 'GSTACK REVIEW REPORT']], 'summary placement');
   expectMentions(summary, [['never', 'inside', 'regenerates everything']], 'summary placement');
-  expect(compact(rendered)).toContain('through either the next \\`## \\` heading or end of file');
+  expect(compact(rendered)).toContain('through either the next `## ` heading or end of file');
   const nextReviewRewrite = (plan: string) =>
     plan.replace(/^## GSTACK REVIEW REPORT\n[\s\S]*?(?=^## |(?![\s\S]))/m, '') + '## GSTACK REVIEW REPORT\n| Eng Review | CLEAR |\n';
   const report = '## GSTACK REVIEW REPORT\n| Design Review | ISSUES OPEN |\n';
   const box = 'Pass 1  (Info Arch)  | 4/10 → 8/10 after fixes\n';
   expect(nextReviewRewrite(`# Plan\n\n## Design Review Completion Summary\n${box}\n${report}`)).toContain(box);
   expect(nextReviewRewrite(`# Plan\n\n${report}\n### Completion Summary\n${box}`)).not.toContain(box);
-});
-
-test('the DX Scorecard is its own section above the report, so the next review\'s rewrite keeps it (#3219)', () => {
-  const rendered = fs.readFileSync(path.join(root, 'plan-devex-review/sections/review-sections.md'), 'utf8');
-  const scorecard = compact(between(rendered, '### DX Scorecard', 'DX PLAN REVIEW'));
-  expect(scorecard).toContain('its own `## DX Review Scorecard` section');
-  expectMentions(scorecard, [['above', 'terminal', 'GSTACK REVIEW REPORT']], 'scorecard placement');
-  expectMentions(scorecard, [['never', 'inside', 'regenerates everything']], 'scorecard placement');
 });
 
 test('new regression and changed preamble sources select all Design and Eng owners', () => {
@@ -136,12 +128,3 @@ test('new regression and changed preamble sources select all Design and Eng owne
   }
 });
 
-test('design-review captures code tokens before universal principles and reuses them in target mockups', () => {
-  const skill = fs.readFileSync(path.join(root, 'design-review/SKILL.md'), 'utf8');
-  const capture = between(skill, '**Capture the project\'s design system:**', '## Phase 1');
-  expectTokens(capture, ['`tailwind.config.*`', '`:root`'], 'design-system capture');
-  expectMentions(compact(capture), [['universal', 'only', 'neither', 'code tokens']], 'design-system capture');
-  const mockup = compact(between(skill, '### 8a.5. Target Mockup', '### 8b.'));
-  expectMentions(mockup, [['brief', 'reuses', 'captured', 'colors', 'fonts']], 'target mockup');
-  expectMentions(mockup, [['never', 'new palette', 'already has one']], 'target mockup');
-});

@@ -12,39 +12,19 @@ import {
   type PaidCaseSelection, type SliceResult,
 } from '../scripts/test-paid-shards';
 import { PR_PROFILE_CASE_IDS, PR_PROFILE_FILES } from '../scripts/test-pr-profile';
-import { fileCaseRegistration } from '../scripts/lib/paid-cases';
-import { E2E_TOUCHFILES } from './helpers/touchfiles-data';
+import { CASE_TEST_NAMES, fileCaseRegistration } from '../scripts/lib/paid-cases';
+import { E2E_TIERS, E2E_TOUCHFILES } from './helpers/touchfiles-data';
 import { resolveModuleSelection } from './helpers/e2e-helpers';
 
 const ROOT = path.resolve(import.meta.dir, '..');
-const CEO_FILES = [
+const PROFILE_FILES = [
   'test/skill-e2e-plan.test.ts', 'test/skill-e2e-ask-user-question-format-compliance.test.ts',
-  'test/skill-e2e-retro.test.ts', 'test/skill-e2e-plan-ceo-plan-mode.test.ts',
+  'test/skill-e2e-retro.test.ts', 'test/skill-e2e-office-hours-auto-mode.test.ts', 'test/skill-e2e-design.test.ts',
 ];
-const ceoManifest = () => buildRunManifest({ tier: 'gate', profile: 'pr', sliceCount: 1,
-  evalsAll: false, env: {}, changedFiles: ['plan-ceo-review/SKILL.md.tmpl', 'retro/SKILL.md'], discovered: CEO_FILES });
+const profileManifest = () => buildRunManifest({ tier: 'gate', profile: 'pr', sliceCount: 1,
+  evalsAll: false, env: {}, changedFiles: ['plan-design-review/SKILL.md.tmpl', 'office-hours/SKILL.md.tmpl', 'retro/SKILL.md'], discovered: PROFILE_FILES });
 
 describe('PR profile paid-runner integration', () => {
-  test('F5 fixture changes select exactly its three registered native gate cases', () => {
-    const cases = ['ship-local-hook-preservation', 'ship-managed-hook-refresh', 'ship-unmanaged-hook-consent'];
-    const selection = computePaidCaseSelection({ profile: 'full', env: {}, changedFiles: ['test/helpers/ship-hook-actor.ts'] });
-    expect(selection.selection.e2e?.slice().sort()).toEqual(cases);
-    expect(selection.selection.judges).toEqual([]);
-    for (const [file, expected] of [
-      ['test/skill-e2e-ship-hook-refresh.test.ts', ['ship-managed-hook-refresh']],
-      ['test/skill-e2e-ship-hook-consent.test.ts', ['ship-local-hook-preservation', 'ship-unmanaged-hook-consent']],
-    ] as const) {
-      const selected = computePaidCaseSelection({ profile: 'full', env: {}, changedFiles: [file] });
-      expect(selected.selection.e2e?.slice().sort()).toEqual([...expected]);
-      expect(fs.existsSync(path.join(ROOT, file))).toBe(true);
-      const pr = computePaidCaseSelection({ profile: 'pr', env: {}, changedFiles: [file] });
-      expect(pr.selection.e2e?.slice().sort()).toEqual([...expected]);
-      expect(expectedPrCaseCount(file, pr.selection)).toBe(expected.length);
-      const pattern = new RegExp(prProfileTestNamePattern(file, pr.selection));
-      for (const id of cases) expect(pattern.test(id)).toBe(new Set<string>(expected).has(id));
-    }
-  });
-
   test('CLI defaults remain full, explicit PR profile is gated and validated', () => {
     expect(parseCliOptions([], {}).profile).toBe('full');
     expect(parseCliOptions(['--profile', 'pr'], {}).profile).toBe('pr');
@@ -78,15 +58,15 @@ describe('PR profile paid-runner integration', () => {
     }
   });
 
-  test('planner binds E2E and judge IDs and plans the CEO plan-mode probe in the PR lane', () => {
-    const manifest = ceoManifest();
+  test('planner binds E2E and judge IDs and plans the /office-hours probe in the PR lane', () => {
+    const manifest = profileManifest();
     expect(manifest.profile).toBe('pr');
     expect(manifest.selection?.e2e).toContain('auq-format-gate');
-    expect(manifest.selection?.e2e).toContain('plan-ceo-review-plan-mode');
+    expect(manifest.selection?.e2e).toContain('office-hours-auto-mode');
     expect(manifest.entries.find(entry => entry.file.includes('skill-e2e-retro'))?.status).toBe('skipped-by-diff');
     expect(manifest.entries.find(entry => entry.file.includes('ask-user-question'))?.status).toBe('planned');
-    expect(manifest.prCoverage?.deferred.some(item => item.id === 'plan-ceo-review-plan-mode')).toBe(false);
-    expect(manifest.entries.find(entry => entry.file === 'test/skill-e2e-plan-ceo-plan-mode.test.ts')?.status).toBe('planned');
+    expect(manifest.prCoverage?.deferred.some(item => item.id === 'office-hours-auto-mode')).toBe(false);
+    expect(manifest.entries.find(entry => entry.file === 'test/skill-e2e-office-hours-auto-mode.test.ts')?.status).toBe('planned');
     expect(parseRunManifest(JSON.stringify(manifest))).toEqual(manifest);
     const env = paidSelectionEnv('pr', manifest.selection!, manifest.selectionReason);
     expect(JSON.parse(env.EVALS_SELECTION_JSON!).selected).toEqual(manifest.selection!.e2e);
@@ -96,14 +76,13 @@ describe('PR profile paid-runner integration', () => {
   test('unknown dependencies restore full gate while missing prompt coverage fails before execution', () => {
     const fallback = computePaidCaseSelection({ profile: 'pr', env: {}, changedFiles: ['SECURITY.md'] });
     expect(fallback.coverage?.mode).toBe('full-fallback');
-    expect(fallback.selection.e2e).toContain('qa-only-no-fix');
-    expect(fallback.selection.e2e).not.toContain('autoplan-dual-voice');
-    expect(fallback.coverage?.deferred.some(item => item.id === 'autoplan-dual-voice')).toBe(true);
+    expect(fallback.selection.e2e).toContain('review-base-branch');
+    expect(fallback.selection.e2e).not.toContain('autoplan-journal-drift');
+    expect(fallback.coverage?.deferred.some(item => item.id === 'autoplan-journal-drift')).toBe(true);
     expect(() => computePaidCaseSelection({ profile: 'pr', env: {}, changedFiles: ['test/fixtures/context-bill/tree-a/alpha/SKILL.md'] })).toThrow('requires full validation');
     const ethos = computePaidCaseSelection({ profile: 'pr', env: {}, changedFiles: ['ETHOS.md'] });
     expect(ethos.coverage?.mode).toBe('pr');
     expect(ethos.coverage?.unknownFiles).toEqual([]);
-    expect(ethos.selection.e2e).toContain('plan-ceo-review-plan-mode');
     expect(ethos.selection.e2e).toContain('office-hours-auto-mode');
   });
 
@@ -164,13 +143,35 @@ describe('PR profile paid-runner integration', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
+  // Value: protects=a release gate rerun picks the full gate's cases by what changed since the commit whose passes it reuses; fails_when=a one-test fix
+  // buys all of them again (December 22), a product fix skips a case that uses it, a shared file is trusted to reach nothing, or an unreadable range
+  // plans nothing; why_new=EVALS_RERUN_FROM; seam=changedFiles; no_claim=whether each case declares every file it reads
+  test('a release gate rerun runs the gate cases a change reaches, plus the named ones, and the full gate when it cannot tell', () => {
+    const gate = Object.keys(E2E_TIERS).filter(id => E2E_TIERS[id] === 'gate');
+    const pick = (changedFiles: string[], cases = '') => computePaidCaseSelection({ profile: 'full', env: { EVALS_RERUN_FROM: 'a'.repeat(40), EVALS_CASES: cases }, changedFiles, packageVersionOnly: true }).selection.e2e;
+    expect(pick([])).toEqual([]);
+    expect(pick(['VERSION', 'CHANGELOG.md', 'package.json'])).toEqual([]);
+    expect(pick([], 'plan-design-review-no-ui-scope,no-such-case')).toEqual(['plan-design-review-no-ui-scope']);
+    const testOnly = pick(['test/skill-e2e-safety-ship-evidence.test.ts'], 'plan-design-review-no-ui-scope');
+    expect(testOnly).toEqual(['plan-design-review-no-ui-scope', 'safety-ship-stale-evidence']);
+    const product = pick(['plan-design-review/SKILL.md.tmpl'])!;
+    const uses = gate.filter(id => E2E_TOUCHFILES[id]!.includes('plan-design-review/**'));
+    expect(uses.length).toBeGreaterThan(PR_PROFILE_CASE_IDS.filter(id => uses.includes(id)).length);
+    expect(uses.filter(id => !product.includes(id))).toEqual([]);
+    expect(product.length).toBeLessThan(gate.length);
+    expect(pick(['test/helpers/session-runner.ts'])).toHaveLength(gate.length);
+    expect(pick(['bun.lock'])).toBeNull();
+    expect(pick(['conductor.json'])).toBeNull();
+    expect(() => computePaidCaseSelection({ profile: 'full', env: { EVALS_RERUN_FROM: 'a'.repeat(40) } })).toThrow();
+  });
+
   test('tampered profiles, broadened IDs and unplanned direct-describe files cannot import', () => {
-    const manifest = ceoManifest();
+    const manifest = profileManifest();
     expect(() => parseRunManifest(JSON.stringify({ ...manifest, profile: 'quick' }))).toThrow('profile');
     expect(() => parseRunManifest(JSON.stringify({ ...manifest, selection: undefined }))).toThrow('coverage/selection');
     expect(() => parseRunManifest(JSON.stringify({ ...manifest, prCoverage: { ...manifest.prCoverage, missingCoverage: ['missing/SKILL.md'] } }))).toThrow('full validation');
     const broad = structuredClone(manifest);
-    broad.selection!.e2e!.push('qa-only-no-fix'); broad.prCoverage!.e2e.push('qa-only-no-fix');
+    broad.selection!.e2e!.push('review-base-branch'); broad.prCoverage!.e2e.push('review-base-branch');
     expect(() => parseRunManifest(JSON.stringify(broad))).toThrow('broad-only');
     const injected = structuredClone(manifest);
     injected.entries.find(entry => entry.file.includes('skill-e2e-retro'))!.status = 'planned';
@@ -201,12 +202,10 @@ describe('PR profile paid-runner integration', () => {
   });
 
   test('name filters handle literal labels and never select broad raw tests', () => {
-    const selection = { e2e: ['plan-review-report', 'auq-format-gate'], judges: ['plan-ceo-review/SKILL.md modes'] };
-    const report = new RegExp(prProfileTestNamePattern('test/skill-e2e-plan.test.ts', selection));
-    expect(report.test('Plan Review Report E2E /plan-eng-review writes GSTACK REVIEW REPORT to plan file')).toBe(true);
-    expect(report.test('Plan Review Report E2E plan-ceo-review')).toBe(false);
+    const selection = { e2e: ['office-hours-auto-mode', 'auq-format-gate'], judges: ['plan-ceo-review/SKILL.md modes'] };
     const auq = new RegExp(prProfileTestNamePattern('test/skill-e2e-ask-user-question-format-compliance.test.ts', selection));
-    expect(auq.test("/plan-ceo-review's first AskUserQuestion is a compliant decision brief (7/7 + substance)")).toBe(true);
+    expect(auq.test("AskUserQuestion format compliance (gate) /plan-design-review's first AskUserQuestion is a compliant decision brief")).toBe(true);
+    expect(auq.test('AskUserQuestion format compliance (gate) plan-design-review')).toBe(false);
     const judge = new RegExp(prProfileTestNamePattern('test/skill-llm-eval.test.ts', selection));
     expect(judge.test('LLM-as-judge plan-ceo-review/SKILL.md modes')).toBe(true);
     expect(judge.test('LLM-as-judge plan-ceo-review/SKILLxmd modes')).toBe(false);
@@ -215,17 +214,17 @@ describe('PR profile paid-runner integration', () => {
 
   test('real Bun child executes only the persisted case through the actual registered helper', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-profile-'));
-    const file = 'test/skill-e2e-plan.test.ts';
+    const file = 'test/skill-e2e-ask-user-question-format-compliance.test.ts';
     const receipt = path.join(root, 'receipt.txt');
-    const selection: PaidCaseSelection = { e2e: ['plan-review-report'], judges: [] };
+    const selection: PaidCaseSelection = { e2e: ['auq-format-gate'], judges: [] };
     try {
       fs.mkdirSync(path.join(root, 'test'));
       fs.writeFileSync(path.join(root, file), `
         import { test } from 'bun:test';
         import { appendFileSync } from 'node:fs';
         import { describeIfSelected, testIfSelected } from ${JSON.stringify(path.join(ROOT, 'test/helpers/e2e-helpers.ts'))};
-        describeIfSelected('fixture', ['plan-review-report', 'plan-ceo-review'], () => {
-          test('/plan-eng-review writes GSTACK REVIEW REPORT to plan file', async () => { appendFileSync(${JSON.stringify(receipt)}, 'selected\\n'); }, 5000);
+        describeIfSelected('fixture', ['auq-format-gate', 'plan-ceo-review'], () => {
+          test(${JSON.stringify(CASE_TEST_NAMES['auq-format-gate'])}, async () => { appendFileSync(${JSON.stringify(receipt)}, 'selected\\n'); }, 5000);
           testIfSelected('plan-ceo-review', async () => { throw new Error('unselected model boundary executed'); }, 5000);
           test('unexpected raw paid call', () => { throw new Error('raw model boundary executed'); });
         });
@@ -248,7 +247,7 @@ describe('PR profile paid-runner integration', () => {
   }, 30_000);
 
   test('report rejects missing selection binding and hollow or incomplete executed-case counts', () => {
-    const manifest = ceoManifest();
+    const manifest = profileManifest();
     const result: SliceResult = {
       version: 1, tier: 'gate', profile: 'pr', selection: manifest.selection, sliceIndex: 1, sliceCount: 1,
       outcomes: manifest.entries.filter(entry => entry.status === 'planned').map(entry => ({
@@ -267,7 +266,7 @@ describe('PR profile paid-runner integration', () => {
   });
 
   test('report distinguishes retained/deferred coverage and counts every executed/reused record', () => {
-    const manifest = ceoManifest();
+    const manifest = profileManifest();
     const lines = formatProfileCoverage(manifest).join('\n');
     expect(lines).toContain('profile=pr mode=pr');
     expect(lines).toContain(`selected E2E=${manifest.selection!.e2e!.length}`);

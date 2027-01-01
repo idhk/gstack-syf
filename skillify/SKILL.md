@@ -20,7 +20,7 @@ triggers:
 
 ## Shared preamble (load first)
 
-This skill follows gstack shared preamble `45dd687aefbf` (Claims Need Evidence, ground rules, state root, completion status and AskUserQuestion pointer). A section or subsection here with a shared heading replaces the shared one. Unless the next line loaded that file: if your Read of that file, headed by this id, is still in context, do not read it again; otherwise Read `~/.claude/skills/gstack/skillify/sections/preamble.md` in full before the command below.
+This skill follows gstack shared preamble `06283b2a5fac` (Claims Need Evidence, ground rules, state root, completion status and AskUserQuestion pointer). A section or subsection here with a shared heading replaces the shared one. Unless the next line loaded that file: if your Read of that file, headed by this id, is still in context, do not read it again; otherwise Read `~/.claude/skills/gstack/skillify/sections/preamble.md` in full before the command below.
 
 !`~/.claude/skills/gstack/bin/gstack-skill-load preamble ~/.claude/skills/gstack/skillify/sections/preamble.md`
 
@@ -119,7 +119,7 @@ A "yes" lets you continue. Anything else: refuse with the message above.
 
 From the prototype intent, extract:
 
-- A short skill name: lowercase letters/digits/dashes, ≤32 chars,
+- A short skill name: lowercase letters/digits/dashes, ≤64 chars,
   starts with a letter, no consecutive dashes. E.g.,
   `lobsters-frontpage`, `gh-issue-list`, `pypi-package-stats`.
 - 3–5 trigger phrases the agent should match against in future `/scrape`
@@ -289,8 +289,10 @@ fully self-contained and cannot drift from the SDK version it was tested with.
 
 ## Step 7 — Stage the skill (D3 atomic write)
 
-Use the helper at `browse/src/browser-skill-write.ts`. Construct an inline
-TypeScript snippet (or shell out to a small Bun one-liner) that calls:
+Use the helper at `browse/src/browser-skill-write.ts`. Write a small
+TypeScript file in a fresh `mktemp -d` folder and start this one and the later
+snippets from the project with
+`bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null <file>`:
 
 ```ts
 import { stageSkill } from '<gstack-install>/browse/src/browser-skill-write';
@@ -356,9 +358,9 @@ If the test fails:
 
 1. Read the test output. If the failure is a fixable parser bug,
    rewrite `script.ts` and `script.test.ts` (still inside the staged
-   dir) and retry — at most twice. Show the diff to the user before
+   dir) and retry. Show the diff to the user before
    each retry.
-2. If still failing after two retries, OR the failure is an
+2. If a rewrite changes nothing, OR the failure is an
    environmental issue (SDK import, daemon connection):
 
    ```ts
@@ -408,6 +410,10 @@ const dest = commitSkill({
 });
 console.log(`Committed: ${dest}`);
 ```
+
+At project tier this also records the user's yes for these exact files on this
+machine. After an edit, and for everyone else who opens the project, the skill
+has to be allowed once with `$B skill allow <name>`.
 
 If `commitSkill` throws "already exists" (tier-shadowing collision the
 user dismissed in step 2), report and ask whether to:
@@ -463,7 +469,7 @@ End the skill with one line: "Skill '<name>' committed at <tier>. Future
 ## What this skill does NOT do
 
 - Codify match-path /scrape results (matched skills are already codified)
-- Codify mutating flows (drive those with /qa)
+- Codify mutating flows (drive those with /browse)
 - Run skills (that's `$B skill run` — codified skills are run via /scrape's
   match path or directly)
 - Edit existing skills ($EDITOR + the skill dir is the surface — `$B skill

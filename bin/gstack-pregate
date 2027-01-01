@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bun --no-env-file --config=/dev/null
+#!/usr/bin/env -S bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null
 /**
  * gstack-pregate — cheap checks before anything paid or remote (plan C8).
  *
@@ -18,13 +18,13 @@
  *                                                                does the gated head's evidence still cover HEAD (lib/pregate/regate.ts)
  *                                                                the sealed-output guard (lib/sealed-guard.ts) before any push or PR creation
  *
- * Runs at the entry of /ship Step 5 (before Step 6's paid evals and any
+ * Runs before a push (and before paid evals and any
  * remote gate) under `set -o pipefail`, aggregates exit codes itself, prints
  * a table plus pregate.json (schema: gstack-artifact schema pregate). Two
  * stages with separate clocks: mechanical preflight, then test execution.
  * Pin files (.gstack/pregate.json, .gstack/generated.json) are read from
  * origin/<base>; their commands and the test runner run only with
- * --allow-repo-commands (what /ship passes). Logic: lib/pregate/*.
+ * --allow-repo-commands. Logic: lib/pregate/*.
  */
 import { spawnSync } from '../lib/spawn-sync';
 import * as fs from 'node:fs';
@@ -35,6 +35,7 @@ import { PREGATE_CONFIG_PATH, explainConfig, loadConfigFromHead } from '../lib/p
 import { describeDraft, draftConfig } from '../lib/pregate/init-draft';
 import { cmdPin } from '../lib/pregate/pin-command';
 import { entryPatterns, patternRisk } from '../lib/pregate/config';
+import { deadDependenciesIn } from '../lib/pregate/import-graph';
 import { buildRunCheck } from '../lib/pregate/run-check';
 import { buildContext, defaultUserConfigPath, describeRefusal, loadedDotenvFiles } from '../lib/pregate/context';
 import { CHECKS, CHECK_IDS, PREGATE_GUARDS_OUT_REL, PREGATE_OUT_REL, PREGATE_TIER2, PREPUSH_CHECK_IDS, clearDecision, clearObligation, keepSameTreeClears, mergeSameTreeChecks, pregateMirrorPath, readPregateFile, renderTable, runPregate, verifyPregate, writePregateFile } from '../lib/pregate/index';
@@ -49,8 +50,11 @@ import { DEFAULT_STALL_TIMEOUT_S } from '../lib/pregate/context';
 import { cancelActive, cancelActiveGraceful } from '../lib/pregate/supervise';
 import { defaultGh, evaluateRegate, renderRegate } from '../lib/pregate/regate';
 import { GATE_AHEAD_REL } from '../lib/restamp';
-import { evaluateSealed, publishedCommits, rangeCommits, renderSealed, sealedErrorReport } from '../lib/sealed-guard';
+import { effectivePolicy, evaluateSealed, declaredPrivate, homeRemotes, rangeCommits, renderSealed, repository, sealedErrorReport, type SealedReport } from '../lib/sealed-guard';
 import { isUnavailable, loadPolicyFromBase, policyUnavailableLine, resolveBaseBranch } from '../lib/ship-policy';
+import { destinationRefsUnprompted, pushUrls } from '../lib/commit-message-scan';
+import { unpublishedOnPush } from '../lib/published-commits';
+import { pushDestination } from '../lib/push-destination';
 import { fromGateAhead } from '../lib/tree-receipt';
 import { DEFAULT_EDIT_BUDGET_S, EDIT_VERDICT_OUT_REL, formatEditVerdictLine, isForbiddenOutPath, makeEditVerdict, runEditCheck, verifyEditVerdict, withEditCancelGuard } from '../lib/pregate/edit-verdict';
 
@@ -83,7 +87,7 @@ const HELP = `gstack-pregate — cheap checks before anything paid or remote (do
                   merges into an existing pin entry; read-only, and the entry counts only once it lands on the base branch
                   (docs/pregate.md#allowlist-pins)
   sealed [--range <a..b>] [--remote <name>] [--base <branch>] [--no-skip]
-                  the sealed-output guard (docs/pregate.md#sealed) over the commits <remote> lacks, or the range,
+                  the sealed-output guard (docs/pregate.md#sealed) over the commits <remote> (default: where the branch pushes) lacks, or the range,
                   minus commits <remote> already holds as a squashed PR's refs/pull/<n>/head or whose patch landed (--no-skip scans all):
                   run it before any push or PR creation in a repo with a \`sealed\` config; exit 1 refuses (SEALED_OUTPUT_REFUSED);
                   it never pushes: policy=<base> + commit <sha> names where the policy was read
@@ -99,7 +103,7 @@ const HELP = `gstack-pregate — cheap checks before anything paid or remote (do
                                 the same head, tree, base and policy (PREGATE_MERGED: kept …); otherwise verify refuses it
   --base <branch>               a branch on origin, not a commit (default: origin/HEAD's branch unless it is the
                                 checked-out one, else the PR's base, origin/main, origin/master; lib/default-base.ts)
-  --allow-repo-commands         run pin-file commands and the test runner (what /ship passes); without it those checks are incomplete
+  --allow-repo-commands         run pin-file commands and the test runner; without it those checks are incomplete
   --policy-from base|head       base (default, reviewed) or head (unreviewed; needs --allow-repo-commands; the head file may
                                 only add test lanes over the base copy, else PREGATE_HEAD_POLICY_LOOSENS)
   --out <file>                  pregate.json path (default ${PREGATE_OUT_REL})
@@ -383,12 +387,15 @@ async function cmdRun(root: string, rest: string[], json: boolean, parentGuard: 
   for (const line of kept) (json ? process.stderr : process.stdout).write(`${line}\n`);
   const blocking = file.checks.some(c => c.status === 'fail' || c.status === 'incomplete' || c.status === 'not_installed');
   const status = file.checks.some(c => c.status === 'incomplete' || c.status === 'not_installed') && !file.checks.some(c => c.status === 'fail') ? 'incomplete' : 'complete';
+  const former = ctx.formerUserPolicy;
+  const formerLine = former ? `pregate: warning: ${former.path} is not read: this project now files under projects/${path.basename(path.dirname(ctx.absentUserPolicy!))}; to use it again: gstack-slug --adopt-legacy --from ${former.slug} (to drop it: gstack-slug --adopt-legacy --dismiss ${former.slug})\n` : '';
   if (json) {
+    process.stderr.write(formerLine);
     process.stdout.write(JSON.stringify({ ...file, out: written, explain: rest.includes('--explain') ? ctx.explain : undefined, ok: !blocking, status }) + '\n');
     process.stderr.write(formatResult('pregate', status, written) + '\n');
     return blocking ? EXIT.fail : EXIT.ok;
   }
-  process.stdout.write(`pregate: policy ${ctx.configLabel}; registry ${ctx.registryLabel}; base ${ctx.baseRef}@${ctx.baseSha.slice(0, 12)}; ${ctx.touched.length} touched file(s); platform ${ctx.platform}\n`);
+  process.stdout.write(`pregate: policy ${ctx.configLabel}; registry ${ctx.registryLabel}; base ${ctx.baseRef}@${ctx.baseSha.slice(0, 12)}; ${ctx.touched.length} touched file(s); platform ${ctx.platform}\n${formerLine}`);
   process.stdout.write(renderTable(file));
   if (rest.includes('--explain')) { process.stdout.write('--- explain ---\n'); for (const line of ctx.explain) process.stdout.write(`${line}\n`); }
   for (const c of file.checks) {
@@ -474,27 +481,68 @@ function gitOut(root: string, args: string[]): string | null {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-/** The sealed-output guard before any push or PR creation: the commits `--remote` lacks (or `--range a..b`), under base ∪ pushed policy. */
-function cmdSealed(root: string, rest: string[], json: boolean): number {
+/** What the sealed guard says about a push to one remote, or the exit code when it can't say. */
+function sealedFor(root: string, rest: string[], to: string): { report: SealedReport; policy: string } | number {
+  const refuse = (why: string, code: number = EXIT.refused) => { process.stderr.write(`gstack-pregate sealed: ${why}\n`); return code; };
   const base = resolveBaseBranch(root, flag(rest, '--base'));
-  const remote = flag(rest, '--remote') ?? 'origin';
   const range = flag(rest, '--range');
   const end = range ? (range.split(/\.\.\.?/)[1] || 'HEAD') : 'HEAD';
   const pushedSha = gitOut(root, ['rev-parse', '--verify', '--quiet', `${end}^{commit}`]);
-  if (!pushedSha) { process.stderr.write(`gstack-pregate sealed: ${end} is not a commit\n`); return EXIT.usage; }
-  const listed = range ? rangeCommits(root, range) : publishedCommits(root, { localSha: pushedSha, remoteName: remote });
-  const baseRef = gitOut(root, ['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${base}^{commit}`]) ? `refs/remotes/${remote}/${base}` : null;
+  if (!pushedSha) return refuse(`${end} is not a commit`, EXIT.usage);
+  const baseRef = gitOut(root, ['rev-parse', '--verify', '--quiet', `refs/remotes/${to}/${base}^{commit}`]) ? `refs/remotes/${to}/${base}` : null;
   const self = baseRef && baseContainsHead(root, baseRef);
   if (self) { process.stderr.write(`${resultLine('gstack-pregate sealed', 'BASE_CONTAINS_HEAD', self)}; the policy would be the branch's own\n`); return EXIT.refused; }
-  const remoteUrl = gitOut(root, ['remote', 'get-url', remote]);
-  const report = 'error' in listed
-    ? sealedErrorReport(listed.error, remoteUrl ?? remote)
-    : evaluateSealed({ repoRoot: root, targets: [{ commits: listed.commits, pushedSha }], baseRef, baseLabel: `${remote}/${base}`, remoteUrl, target: remoteUrl ?? remote, remoteName: remoteUrl ? remote : null, skip: !rest.includes('--no-skip') });
+  const urls = pushUrls(root, to);
+  const fetchUrl = gitOut(root, ['remote', 'get-url', to]);
+  const target = fetchUrl ?? to;
+  const governing = effectivePolicy({ repoRoot: root, targets: [{ pushedSha }], baseRef, baseLabel: `${to}/${base}`, baseBranch: base, urls });
+  const evaluate = (commits: string[], lacks?: (tip: string) => string[] | null) => evaluateSealed({ repoRoot: root, targets: [{ commits, pushedSha }], baseRef, governing, urls, target, remoteName: urls.length === 1 && urls[0] === fetchUrl ? to : null, skip: !rest.includes('--no-skip'), lacks });
+  const answers = new Map<string, ReturnType<typeof destinationRefsUnprompted>>();
+  const ask = (cwd: string, url: string) => { if (!answers.has(url)) answers.set(url, destinationRefsUnprompted(cwd, url)); return answers.get(url)!; };
+  const lacks = (tip: string) => unpublishedOnPush(tip, to, { cwd: root, timeout: 60_000 }, ask);
+  const judged = (listed: ReturnType<typeof rangeCommits>, ...asked: [typeof lacks?]) => 'error' in listed ? sealedErrorReport(listed.error, target) : evaluate(listed.commits, ...asked);
+  const done = (report: SealedReport) => ({ report, policy: report.policyLabels.length ? report.policyLabels.join(' + ') : `no sealed key on ${baseRef ?? `${to}/${base}`} or ${end}` });
+  if (range) return done(judged(rangeCommits(root, range), lacks));
+  if ('error' in governing || !governing.policy) return done(evaluate([]));
+  const added = lacks(pushedSha);
+  if (added) return done(evaluate(added, lacks));
+  if (!urls.length && gitOut(root, ['remote'])) return refuse(`this repository has no remote called ${to}: name the one you push to with --remote <name>`, EXIT.usage);
+  const mine = new Set([...homeRemotes(root).map(home => repository(home.url)), ...declaredPrivate(root)]);
+  if (urls.some(url => !mine.has(repository(url)))) return refuse(`${to} couldn't be asked which commits it already has: check its addresses with git remote -v, and that git can read them without a question. To check a push to another remote, name it: --remote <name>`);
+  process.stderr.write(`gstack-pregate sealed: ${to} couldn't be asked which commits it already has, so this checks every commit that ${baseRef ? `${to}/${base}` : 'its base branch'} didn't have when you last fetched; run it again once it can be reached\n`);
+  return done(judged(rangeCommits(root, baseRef ? `${baseRef}..${pushedSha}` : pushedSha)));
+}
+
+/** The sealed-output guard before any push or PR creation: the commits `--remote`, else the branch's push destination, lacks (or `--range a..b`), under base ∪ pushed policy. */
+function cmdSealed(root: string, rest: string[], json: boolean): number {
+  const usage = (why: string) => { process.stderr.write(`gstack-pregate sealed: ${why}\n`); return EXIT.usage; };
+  const named = flag(rest, '--remote');
+  const remotes = (gitOut(root, ['remote']) ?? '').split('\n').filter(Boolean);
+  if (named && !remotes.includes(named)) return usage(`${named} isn't one of this repository's remotes (git remote -v lists them)`);
+  const run = (args: string[]) => { const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 30_000 }); return { status: r.status, stdout: r.stdout ?? '' }; };
+  const branch = gitOut(root, ['branch', '--show-current']) ?? '';
+  const chosen = named ? { remote: named } : pushDestination(branch, run);
+  if ('error' in chosen) return usage(chosen.error);
+  /** The remote git itself would take this branch to, and whether a plain `git push` does so or stops because the names differ. */
+  const [tracks = '', merge = ''] = named || !branch ? [] : run(['for-each-ref', '--format=%(push:remotename)%09%(upstream:remoteref)', `refs/heads/${branch}`]).stdout.replace(/\n$/, '').split('\t');
+  const to = remotes.includes(chosen.remote) ? chosen.remote : [tracks, homeRemotes(root)[0]?.name].find(n => n && remotes.includes(n)) ?? chosen.remote;
+  const other = tracks !== to && remotes.includes(tracks) ? tracks : null;
+  const goes = other && (!merge || merge === `refs/heads/${branch}` || !['', 'simple', 'nothing'].includes(gitOut(root, ['config', 'push.default']) ?? ''));
+  let shown: Exclude<ReturnType<typeof sealedFor>, number> | null = null;
+  for (const dest of goes ? [other, to] : [to]) {
+    const said = sealedFor(root, rest, dest);
+    if (typeof said === 'number') return said;
+    shown = said;
+    const stop = said.report.status === 'refused' || said.report.status === 'error';
+    if (dest === other && said.report.status !== 'no-policy') process.stderr.write(`gstack-pregate sealed: git takes ${branch} to ${other} unless you name another remote: ${said.report.status} there${stop ? ` (to check ${to} alone: --remote ${to})` : ''}\n`);
+    if (stop) break;
+  }
+  if (other && !goes && shown!.report.status !== 'no-policy') process.stderr.write(`gstack-pregate sealed: this checked ${to}, but ${branch} tracks ${other}; before you send it there: --remote ${other}\n`);
+  const { report, policy } = shown!;
   const blocks = report.status === 'refused' || report.status === 'error';
   if (json) { process.stdout.write(JSON.stringify({ ...report, ok: !blocks }) + '\n'); return blocks ? EXIT.fail : EXIT.ok; }
   process.stderr.write(renderSealed(report, 'gstack-pregate sealed'));
   const unchecked = report.findings.filter(f => f.rule === 'sealed.label_join_unchecked').length;
-  const policy = report.policyLabels.length ? report.policyLabels.join(' + ') : `no sealed key on ${baseRef ?? `${remote}/${base}`} or ${end}`;
   process.stdout.write(`SEALED: ${report.status} findings=${report.findings.length} commits=${report.commits} skipped=${report.skipped.length} visibility=${report.visibility}${report.visibility === 'unknown' ? ' (counted public)' : ''} waived=${report.waived.length} exempt=${report.exempt.length}${unchecked ? ` unchecked=${unchecked}` : ''} policy=${policy}\n`);
   return blocks ? EXIT.fail : EXIT.ok;
 }
@@ -586,6 +634,7 @@ async function main(argv: string[]): Promise<number> {
     if ('unavailable' in loaded) return EXIT.refused;
     for (const e of loaded.errors) process.stderr.write(resultLine('gstack-pregate validate', e.code, `${e.message} at ${e.path || PREGATE_CONFIG_PATH}`) + '\n');
     if (!loaded.errors.length) loaded.config.allowlist.forEach((entry, i) => entryPatterns(entry).forEach((p, j) => { const why = patternRisk(p); if (why) process.stderr.write(`PREGATE_PATTERN_WARN: allowlist[${i}].${'patterns' in entry ? `patterns[${j}]` : 'pattern'} ${why}; the check tests it on at most 4096 characters from the finding, but a pattern like this can still take seconds on a long line (a warning, not a failure)\n`); }));
+    if (!loaded.errors.length) for (const line of deadDependenciesIn(root, loaded.config.dependencies)) process.stderr.write(`PREGATE_DEPENDENCY_WARN: ${line} (a warning, not a failure)\n`);
     process.stdout.write(loaded.errors.length ? `PREGATE_CONFIG_INVALID: ${loaded.errors.length} error(s)\n` : `PREGATE_CONFIG_VALID: ${loaded.present ? PREGATE_CONFIG_PATH : `no ${PREGATE_CONFIG_PATH} (defaults apply)`}\n`);
     return loaded.errors.length ? EXIT.fail : EXIT.ok;
   }

@@ -1,0 +1,20 @@
+import { expect, test } from 'bun:test';
+import { E2E_TOUCHFILES, selectTests } from './helpers/touchfiles';
+
+const ptyIds = [
+  'plan-design-review-plan-mode-smoke',
+  'plan-mode-no-op', 'office-hours-auto-mode',
+  'plan-design-with-ui-scope',
+  'auq-format-gate', ...['benchmark', 'browse', 'codex', 'context-restore', 'design-consultation', 'design-shotgun', 'learn',
+    'office-hours', 'plan-design-review', 'review', 'setup-gbrain', 'spec'].map(skill => `carve-section-loading-${skill}`),
+  'plan-design-finding-floor',
+  // The /autoplan guard's live cases drive the same PTY runner (Oct 7 wave).
+].sort();
+
+test('PTY supervision controls select every current runner consumer', () => {
+  expect(selectTests(['test/helpers/claude-pty-runner.ts'], E2E_TOUCHFILES).selected.sort()).toEqual(ptyIds);
+});
+
+test('screen changes also select UI and all finding-floor consumers', () => {
+  expect(selectTests(['test/helpers/pty-screen.ts'], E2E_TOUCHFILES).selected.sort()).toEqual(ptyIds);
+});

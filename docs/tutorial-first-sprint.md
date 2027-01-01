@@ -1,6 +1,6 @@
 # Tutorial: your first sprint with gstack
 
-You will install gstack with the default Core-10 skill set and take one real feature from rough idea to an open pull request in four commands: `/office-hours` → `/review` → `/qa` → `/gstack-ship`. Everything in this walkthrough works out of the box with `./setup` — no opt-in packs required.
+You will install gstack with the default core skill set and take one real feature from rough idea to an open pull request in three commands: `/office-hours` → `/review` → `/gstack-ship`. Everything in this walkthrough works out of the box with `./setup` — no opt-in packs required.
 
 ## What you'll need
 
@@ -8,15 +8,15 @@ You will install gstack with the default Core-10 skill set and take one real fea
 - Git and [Bun](https://bun.sh/) v1.4.2 or newer (on Windows, also Node.js; see [Install details](install.md))
 - Any git repository where you have a small feature or bug fix ready to build on a branch
 
-## Step 1: Install gstack (Core-10 default)
+## Step 1: Install gstack (core default)
 
 Clone gstack and run `./setup`:
 
 ```bash
-git clone --single-branch --depth 1 https://github.com/garrytan/gstack.git ~/.claude/skills/gstack && cd ~/.claude/skills/gstack && ./setup
+git clone --branch stable --single-branch --depth 1 https://github.com/garrytan/gstack.git ~/.claude/skills/gstack && cd ~/.claude/skills/gstack && GSTACK_UPDATE_CHANNEL=stable ./setup
 ```
 
-Bare `./setup` installs the **Core-10** workflow skills (`/office-hours`, `/autoplan`, `/plan-ceo-review`, `/plan-eng-review`, `/review`, `/qa`, `/gstack-ship`, `/careful`, `/freeze`, `/unfreeze`) plus `/gstack-upgrade` so startup context stays small. Using Codex or another agent instead of Claude Code? Clone to `~/gstack` and run `./setup --host codex` (or your host name from [hosts.md](hosts.md)).
+Bare `./setup` installs the **core** workflow skills (`/office-hours`, `/autoplan`, `/plan-ceo-review`, `/plan-eng-review`, `/review`, `/gstack-ship`, `/captain`, `/benchmark`, `/careful`, `/freeze`, `/unfreeze`) plus `/gstack-upgrade` so startup context stays small. Using Codex or another agent instead of Claude Code? Clone to `~/gstack` and run `./setup --host codex` (or your host name from [hosts.md](hosts.md)).
 
 From the checkout where `./setup` just finished, confirm the install is healthy without making any API call:
 
@@ -34,23 +34,23 @@ Open your repository in Claude Code, create a feature branch, and start with a r
 /office-hours I want to add CSV export to the invoices page
 ```
 
-Instead of jumping straight into code, `/office-hours` asks a short sequence of sharp questions to pin down the real problem:
+Instead of jumping straight into code, `/office-hours` looks at your code and asks itself what the feature stands or falls on:
 
-- Who actually needs this output and what they do with it right after downloading it
-- What already exists in the codebase that you can reuse instead of rebuilding
-- What the narrowest useful version looks like for this sprint, and what stays out of scope
+- Who needs this again and again, and what they do about it today
+- Whether it's worth the time it takes
+- What already exists in the codebase that does it
 
-Answer plainly in a sentence or two per question. At the end, `/office-hours` writes a concrete design summary and saves it under your project's gstack state folder so later skills can check your implementation against what you agreed to build.
+It asks you only what would change its answer. Then it says go, not like this, or what to find out first. When you agree, it saves a design doc in your project's gstack state folder and under `docs/designs/`, so later skills know what you agreed to build.
 
-> **Want deeper architecture review before coding?** Core-10 also includes `/plan-ceo-review`, `/plan-eng-review`, and `/autoplan` for larger changes. For a focused first sprint, `/office-hours` is enough to start coding cleanly.
+> **Want deeper architecture review before coding?** The core pack also includes `/plan-ceo-review`, `/plan-eng-review`, and `/autoplan` for larger changes. For a focused first sprint, `/office-hours` is enough to start coding cleanly.
 
 ## Step 3: Build the slice
 
 Implement the change in your normal Claude Code session using the design summary from Step 2.
 
-If you want extra guardrails while editing — for example, when touching migrations, scripts, or a shared module — Core-10 includes two optional safety toggles:
+If you want extra guardrails while editing — for example, when touching migrations, scripts, or a shared module — the core pack includes two optional safety toggles:
 
-- `/careful` warns before destructive commands like `rm -rf`, `git push --force`, or `DROP TABLE`.
+- `/careful` warns before destructive commands like `rm -rf`, `git push --force`, or `DROP TABLE`. Without it, gstack only refuses a wipe of a disk, the home folder, or a system or personal folder.
 - `/freeze src/invoices/` restricts edits to one directory until you run `/unfreeze`.
 
 Commit your working changes on the feature branch (or leave them staged/unstaged in the branch) when the implementation looks solid.
@@ -69,49 +69,45 @@ Once the feature works locally, ask for a pre-landing review of your branch diff
 - Review informational notes and decide which ones are worth fixing now versus leaving out of scope.
 - Re-run your project's tests after applying fixes.
 
-## Step 5: Verify real behavior with `/qa`
+## Step 5: Have your agent test it
 
 Next, test the change end to end as a real user would:
 
 ```
-/qa
+Run the app and test what this branch changed, like a user would. Report the bugs you saw happen, then fix them.
 ```
 
-- **Web apps:** `/qa` opens your running dev server (using Aside on macOS 15+ when open, or gstack's bundled Chromium fallback on Linux, Windows, or macOS without Aside), exercises the flows your diff touched, checks console and network errors, fixes clear breaks with regression tests, and re-verifies.
-- **CLIs, APIs, libraries, or background jobs:** `/qa` skips the browser and runs live commands, HTTP requests, or fixture checks against your real code. See [QA without a webpage](qa-without-a-webpage.md) for examples.
-
-When `/qa` finishes, it reports what it exercised, any bugs it fixed, and any gaps it could not run (for example, if no dev server was running).
+Your agent can do this without a gstack skill: gstack had one, `/qa`, and [removed it](cut-skills.md) because a plain request did as well. Ask twice, in two fresh sessions, when a miss would be expensive: the second one usually finds bugs the first one didn't.
 
 ## Step 6: Open the PR with `/gstack-ship`
 
-When your tests and `/qa` checks are green, hand off the release mechanics to `/gstack-ship`:
+When your tests are green and the app works, hand off the release mechanics to `/gstack-ship`:
 
 ```
 /gstack-ship
 ```
 
-`/gstack-ship` walks through the final checklist in order:
+Typed on its own, `/gstack-ship` stops at the pull request:
 
-1. Syncs your branch with the base branch so you catch merge conflicts before opening the PR.
-2. Runs your test suite and audits test coverage for the code paths your diff changed.
-3. Runs its pre-landing review gate so nothing unreviewed sneaks into the final commit.
-4. Pushes your branch and opens a pull request with a concise, plain-English summary of what changed, why, and how it was verified.
+1. It corrects the docs your change makes wrong, and writes the version and changelog entry if your project keeps them.
+2. It runs your tests on the commit it's about to push.
+3. It scans every commit for keys, pushes your branch and opens a pull request that says how to undo the change.
 
-You end the sprint with a clean, tested, reviewed PR ready for your teammates to merge.
+You end the sprint with a tested PR ready for your teammates to merge. If you'd rather have it live, say so: `/gstack-ship and release it`.
 
 ## What you built
 
-In one cycle using only the default Core-10 install, you:
+In one cycle using only the default core install, you:
 
 - Verified your gstack install with `gstack-doctor`
 - Turned a rough idea into a concrete design summary with `/office-hours`
 - Caught structural and edge-case bugs before PR review with `/review`
-- Verified the running feature end to end with `/qa`
-- Synced, tested, and opened a clean pull request with `/gstack-ship`
+- Verified the running feature end to end
+- Tested your change and opened a clean pull request with `/gstack-ship`
 
 ## What to do next
 
-- **Add specialized skills when you need them:** browse the opt-in packs (`design`, `browser`, `ios`, `release`, `ops`, `dev-tools`, `gbrain`) in [Install details](install.md#skill-packs-core-10-default-and-opt-in-packs) and add one with `~/.claude/skills/gstack/setup --pack <name>` or a single skill with `--add-include <skill>`.
+- **Add specialized skills when you need them:** browse the opt-in packs (`design`, `browser`, `ios`, `release`, `ops`, `dev-tools`, `gbrain`) in [Install details](install.md#skill-packs-core-default-and-opt-in-packs) and add one with `~/.claude/skills/gstack/setup --pack <name>` or a single skill with `--add-include <skill>`.
 - **Generate full docs for a feature:** try the [90-second documentation tutorial](tutorial-document-generate.md).
 - **Explore every skill:** read [Skill deep dives](skills.md) for detailed workflows and examples.
 - **Pick an update channel or upgrade later:** see [Releases and update channels](releases.md).

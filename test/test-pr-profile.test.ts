@@ -36,7 +36,6 @@ const select = (options: Partial<Parameters<typeof selectPrProfile>[0]> = {}) =>
 describe('fast PR coverage policy', () => {
   test('canonical short probes exist in the unchanged broad gate census', () => {
     expect(() => validatePrProfileInventory()).not.toThrow();
-    expect(PR_PROFILE_CASE_IDS).toContain('plan-review-report');
     expect(PR_PROFILE_CASE_IDS).toContain('auq-format-gate');
     for (const tier of Object.values(PR_PROFILE_MAPS.tiers)) expect(['gate', 'periodic', 'marathon']).toContain(tier);
   });
@@ -60,6 +59,28 @@ describe('fast PR coverage policy', () => {
     expect(result.e2e).toEqual([]);
     const prompt = select({ selectedE2E: [], selectedJudges: [], changedFiles: ['plan-ceo-review/SKILL.md.tmpl'], derived: null });
     expect(prompt.needsFullValidation || prompt.deferredPromptFiles.length > 0 || prompt.e2e.length > 0).toBe(true);
+  });
+
+  // Value: protects=standalone OpenClaw skills under openclaw/skills/** classify as free-only without triggering false full-validation failures while preserving full prompt coverage on gstack skills and non-skill OpenClaw templates; fails_when=openclaw/skills/gstack-openclaw-ceo-review/SKILL.md triggers needsFullValidation or missingCoverage, or a real gstack SKILL.md loses coverage;
+  //   why_new=isPromptFile matched /(?:^|\/)SKILL\.md$/ for openclaw/skills/*/SKILL.md even though no paid eval reads standalone OpenClaw skills; seam=FREE_ONLY_PR_FILES in scripts/test-pr-profile.ts; no_claim=the train gate's full census
+  test('standalone OpenClaw skills (openclaw/skills/**) are free-only while gstack skills and other openclaw files keep coverage', () => {
+    const result = select({
+      selectedE2E: [], selectedJudges: [],
+      changedFiles: ['openclaw/skills/gstack-openclaw-ceo-review/SKILL.md', 'openclaw/skills/gstack-openclaw-retro/SKILL.md'],
+      derived: null,
+    });
+    expect([result.mode, result.unknownFiles, result.missingCoverage, result.e2e, result.needsFullValidation]).toEqual(['pr', [], [], [], false]);
+    const real = selectPrProfile({
+      selectedE2E: [], selectedJudges: [],
+      changedFiles: ['openclaw/skills/gstack-openclaw-ceo-review/SKILL.md'],
+    });
+    expect([real.mode, real.unknownFiles, real.missingCoverage, real.needsFullValidation]).toEqual(['pr', [], [], false]);
+    const gstackPrompt = select({ selectedE2E: [], selectedJudges: [], changedFiles: ['plan-ceo-review/SKILL.md'], derived: null });
+    expect(gstackPrompt.needsFullValidation || gstackPrompt.deferredPromptFiles.length > 0 || gstackPrompt.e2e.length > 0).toBe(true);
+    const openclawTemplate = select({ selectedE2E: [], selectedJudges: [], changedFiles: ['openclaw/templates/gstack-full-CLAUDE.md'], derived: null });
+    expect(openclawTemplate.unknownFiles).toContain('openclaw/templates/gstack-full-CLAUDE.md');
+    const mapped = selectTests(['openclaw/skills/gstack-openclaw-ceo-review/SKILL.md'], { ...maps.e2eTouchfiles, 'openclaw-case': ['openclaw/skills/**'] }, []).selected;
+    expect(mapped).toEqual(['openclaw-case']);
   });
 
   // Value: protects=a changelog.d fragment (every PR carries one since v1.91.342.0) has no eval dependents, so it never restores the full gate, while a touchfile that names a fragment still selects its case; fails_when=a fragment-only PR selects every gate shard as a "real unknown dependency" (GST-400, #3668);

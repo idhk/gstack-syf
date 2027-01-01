@@ -57,7 +57,7 @@ if (process.env.FAKE_STDERR_FILE) process.stderr.write(await Bun.file(process.en
 process.exit(process.env.FAKE_MODE === 'nonzero' ? 4 : 0);
 `;
 fs.writeFileSync(FAKE_CLAUDE, fakeSource);
-fs.writeFileSync(path.join(BIN, 'codex'), `#!/usr/bin/env bun\n${fakeSource}`, {mode:0o755});
+fs.writeFileSync(path.join(BIN, 'codex'), `#!/usr/bin/env bun\nif (process.argv.includes('mcp')) { console.log('[]'); process.exit(0); }\n${fakeSource}`, {mode:0o755});
 
 function environment(host: 'codex' | 'claude'): NodeJS.ProcessEnv {
   return {...process.env, GSTACK_ROOT:ROOT, GSTACK_BIN:path.join(ROOT,'bin'),
@@ -384,26 +384,23 @@ describe('generated outside-review dispatch', () => {
     expect(invoke('codex',{}, {FAKE_RESPONSE:response}).status).toBe(0);
   });
 
-  test('autoplan retains its Codex timeout event and hang record', () => {
-    const events = path.join(TMP, 'autoplan-events');
+  test('a Codex timeout keeps the partial reply and never reads as completed', () => {
     const probe = path.join(BIN, 'gstack-codex-probe');
     fs.writeFileSync(probe, `#!/usr/bin/env bash
 case "$1" in
   select-model) printf 'CODEX_SEL: gpt-6.2-astra\\nCODEX_SEL_KIND: exec\\nCODEX_SANDBOX: read-only\\n' ;;
   check-sandbox|show-first-use-notice) ;;
   run-with-timeout) echo 'Partial finding'; exit 124 ;;
-  log-event|log-hang) printf '%s %s\\n' "$2" "$3" >> "$FAKE_EVENTS" ;;
   *) exit 64 ;;
 esac
 `, { mode: 0o755 });
-    const ctx: TemplateContext = { skillName: 'autoplan', tmplPath: 'autoplan/SKILL.md.tmpl', host: 'claude',
+    const ctx: TemplateContext = { skillName: 'spec', tmplPath: 'spec/SKILL.md.tmpl', host: 'claude',
       paths: { ...HOST_PATHS.claude, binDir: BIN, skillRoot: ROOT } };
     const command = outsideVoiceCommand(ctx, { promptFile: PROMPT, timeoutMs: 600000 });
-    const result = spawnSync('bash', ['-c', command], { cwd: DIR, env: { ...environment('claude'), FAKE_EVENTS: events }, encoding: 'utf8', timeout: 5000 });
+    const result = spawnSync('bash', ['-c', command], { cwd: DIR, env: environment('claude'), encoding: 'utf8', timeout: 5000 });
     expect(result.status).toBe(124);
     expect(result.stdout).toContain('Partial finding');
     expect(result.stdout).not.toContain('OUTSIDE_STATUS: completed');
-    expect(fs.readFileSync(events, 'utf8')).toBe('codex_timeout 600\nautoplan 0\n');
   });
 
   for (const response of [
@@ -425,6 +422,7 @@ esac
     fs.writeFileSync(path.join(stubborn, 'codex'), `#!/bin/bash
 [ "$1" = sandbox ] && exit 0
 [ "$1" = debug ] && exit 1
+case " $* " in *" mcp list "*) echo '[]'; exit 0 ;; esac
 trap '' TERM
 echo $$ > "$STUBBORN_PID"
 echo 'Partial finding before the deadline'

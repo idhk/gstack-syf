@@ -207,7 +207,7 @@ describe('#3465: the screen is planned on a scratch merge when GitHub\'s merge r
     const noScreen = queue(fx, ['ready', '--pr', '1', '--pregate', pregate, '--no-screen']);
     expect(noScreen.status).toBe(EXIT.refused);
     expect(noScreen.err).toMatch(new RegExp(`#1 conflicts with main@${main2.slice(0, 12)} beyond the CHANGELOG and the stamp files \\(pr-1\\.txt\\); the train would stop at this PR.*\\(QUEUE_TRAIN_CONFLICT\\)`));
-    expect(next(noScreen.out)).toBe('NEXT: report the conflict to the controller; on its word merge main into the pin (never rebase), resolve, push, run /gstack-ship, then gstack-ship-queue ready --pr 1 --screen|--no-screen');
+    expect(next(noScreen.out)).toBe('NEXT: merge main into the pin (never rebase), resolve, push, run /gstack-ship, then gstack-ship-queue ready --pr 1 --screen|--no-screen');
     expect(fs.existsSync(path.join(fx.state, 'ship-queue', 'ready', repoKey(fx), `1-${head}.json`))).toBe(true);
   }, 120_000);
 });
@@ -364,6 +364,8 @@ describe('verify --post-merge', () => {
   test('waits for every check run at the sha to complete, prints each, is green only when none failed, red with the failed names, pending or red on a commit status, and resumable after a timeout', () => {
     const fx = make();
     const sha = fx.repo.git('rev-parse', 'HEAD');
+    expect(queue(fx, ['verify', '--post-merge', 'e'.repeat(50), '--timeout', '1']).status).toBe(EXIT.usage);
+    expect(queue(fx, ['verify', '--post-merge', 'e'.repeat(64), '--timeout', '1']).status).not.toBe(EXIT.usage);
     fx.write(d => { d.ci[sha] = [{ name: 'free-tests', status: 'completed', conclusion: 'success' }, { name: 'windows-free-tests', status: 'in_progress', conclusion: null }, { name: 'main-backstop', status: 'completed', conclusion: 'neutral' }]; });
     const pending = queue(fx, ['verify', '--post-merge', sha, '--timeout', '1']);
     expect(pending.status).toBe(EXIT.refused);
@@ -396,6 +398,19 @@ describe('verify --post-merge', () => {
     const none = queue(fx, ['verify', '--post-merge', sha, '--timeout', '1']);
     expect([none.status, line(none.out, 'POST_MERGE:')]).toEqual([EXIT.refused, `POST_MERGE: ${sha.slice(0, 12)} none (passed=0 failed=0 pending=0 skipped=0)`]);
     expect(none.err).toMatch(new RegExp(`no check run has attached to ${sha.slice(0, 12)} yet.*\\(QUEUE_TRAIN_PENDING\\)`));
+    fx.write(d => { d.ci[sha] = [{ name: 'free-tests', status: 'completed', conclusion: 'skipped' }]; });
+    const skipped = queue(fx, ['verify', '--post-merge', sha, '--timeout', '1']);
+    expect([skipped.status, line(skipped.out, 'POST_MERGE:')]).toEqual([EXIT.refused, `POST_MERGE: ${sha.slice(0, 12)} skipped (passed=0 failed=0 pending=0 skipped=1)`]);
+    expect(skipped.err).toMatch(new RegExp(`every check on ${sha.slice(0, 12)} was skipped, so nothing shows a test passed there.*\\(QUEUE_TRAIN_PENDING\\)`));
+    const namedSkipped = queue(fx, ['verify', '--post-merge', sha, '--timeout', '1', '--checks', 'free-tests']);
+    expect(namedSkipped.err).toContain('QUEUE_POST_MERGE_RED');
+    const started = Date.now();
+    const early = queue(fx, ['verify', '--post-merge', sha, '--timeout', '60']);
+    expect(early.err).toContain('QUEUE_TRAIN_PENDING');
+    expect(Date.now() - started).toBeLessThan(30_000);
+    const waitsForNamed = queue(fx, ['verify', '--post-merge', sha, '--timeout', '3', '--checks', 'deploy']);
+    expect(waitsForNamed.err).toContain('QUEUE_TRAIN_PENDING');
+    expect(Date.now() - started).toBeGreaterThanOrEqual(3_000);
     expect(queue(fx, ['verify', '--post-merge', 'not-a-sha']).status).toBe(EXIT.usage);
   }, 120_000);
 });

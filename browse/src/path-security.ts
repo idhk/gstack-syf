@@ -26,6 +26,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { TEMP_DIR, TEMP_DIRS, isPathWithin } from './platform';
+import { fileURLToPath } from 'url';
+import { assertReadableOutput, assertWritableOutput, isDaemonFile, noteOutput } from './agent-sites';
+import { listTokens } from './token-registry';
 
 const realpath = fs.realpathSync.native;
 const foldMissing = (component: string) => process.platform === 'win32' ? component.toLowerCase() : component;
@@ -36,7 +39,7 @@ const foldMissing = (component: string) => process.platform === 'win32' ? compon
  * resolution errors other than ENOENT.
  */
 export function resolveRealPath(filePath: string): string {
-  const absolute = path.resolve(filePath);
+  const absolute = process.platform === 'win32' ? path.resolve(filePath) : path.isAbsolute(filePath) ? filePath : `${process.cwd()}/${filePath}`;
   try {
     return realpath(absolute);
   } catch (err: any) {
@@ -92,20 +95,39 @@ export function validateOutputPath(filePath: string): void {
       }
     }
     if (!SAFE_DIRECTORIES.some(dir => isPathWithin(resolved, dir))) reject();
+    assertWritableOutput(resolved);
+    noteOutput(resolved);
   }
 }
 
 /** Validate a file path for reading (eval command). */
 export function validateReadPath(filePath: string): void {
-  let realPath: string;
-  try {
-    realPath = resolveRealPath(filePath);
-  } catch (err: any) {
-    throw new Error(`Cannot resolve real path: ${filePath} (${err.code})`);
+  for (const spelling of new Set([filePath, path.resolve(filePath)])) {
+    let realPath: string;
+    try {
+      realPath = resolveRealPath(spelling);
+    } catch (err: any) {
+      throw new Error(`Cannot resolve real path: ${filePath} (${err.code})`);
+    }
+    if (!SAFE_DIRECTORIES.some(dir => isPathWithin(realPath, dir))) {
+      throw new Error(`Path must be within: ${SAFE_DIRECTORIES.join(', ')}`);
+    }
+    assertReadableOutput(realPath);
   }
-  const isSafe = SAFE_DIRECTORIES.some(dir => isPathWithin(realPath, dir));
-  if (!isSafe) {
-    throw new Error(`Path must be within: ${SAFE_DIRECTORIES.join(', ')}`);
+}
+
+/**
+ * May the browser load this file:// address? Asked for every load, so also for
+ * those a page starts itself. While an agent is paired, the browser opens only
+ * what `goto` would open for it.
+ */
+export function mayLoadFile(url: string): boolean {
+  if (listTokens({ includeSetup: true }).length === 0) return true;
+  try {
+    const file = resolveRealPath(fileURLToPath(new URL(url)));
+    return SAFE_DIRECTORIES.some(dir => isPathWithin(file, dir)) && !isDaemonFile(file);
+  } catch {
+    return false;
   }
 }
 
@@ -113,7 +135,7 @@ export function validateReadPath(filePath: string): void {
 export function validateTempPath(filePath: string): void {
   let realPath: string;
   try {
-    realPath = realpath(path.resolve(filePath));
+    realPath = realpath(filePath);
   } catch (err: any) {
     if (err.code === 'ENOENT') {
       throw new Error('File not found');

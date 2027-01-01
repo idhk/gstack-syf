@@ -172,10 +172,13 @@ describe.skipIf(process.platform === 'win32')('gstack-skill-end next fields', ()
     const byId = new Map((await eventually(9)).map(e => [e.session_id, e]));
     expect(['99-20', '99-21', '99-22', '99-23', '99-24', '99-28'].map(id => byId.get(id)?.model_family))
       .toEqual(['claude_sonnet', 'claude_opus', 'claude_sonnet', 'claude_opus', 'claude_haiku', 'claude_sonnet']);
-    expect(byId.get('99-25')).toMatchObject({ error_message: null, failed_step: null, exit_reason: 'completed', invoked: null, model_family: 'claude_opus', checks: null, used_browse: false });
+    expect(byId.get('99-25')).toMatchObject({ exit_reason: 'completed', invoked: null, model_family: 'claude_opus', checks: null, used_browse: false });
     expect(byId.get('99-26')?.model_family).toBeNull();
     expect(byId.get('99-27')?.model_family).toBeNull();
-    expect(byId.get('99-28')).toMatchObject({ error_message: null, failed_step: null });
+    for (const id of ['99-25', '99-28']) {
+      expect(byId.get(id)).not.toHaveProperty('error_message');
+      expect(byId.get(id)).not.toHaveProperty('failed_step');
+    }
     const rawLines = fs.readFileSync(path.join(tmp, 'analytics', 'skill-usage.jsonl'), 'utf-8').trim().split('\n').map(l => JSON.parse(l));
     const local25 = rawLines.find(l => !l.v && l.session === '99-25');
     expect(local25?.browse).toBe('no');

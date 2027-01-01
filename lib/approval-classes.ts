@@ -14,7 +14,7 @@
  * given before an effect was added, does not cover the change
  * (lib/approval-citations.ts). Built-in detectors (the ship policy's
  * migration files when no declared class claims them) only report.
- * Callers: bin/gstack-approval-classes, bin/gstack-ship-receipt.
+ * Callers: bin/gstack-approval-classes, lib/approval-citations.ts.
  */
 import { createHash } from 'node:crypto';
 import { spawnSync } from './spawn-sync';
@@ -47,7 +47,6 @@ export function exampleApprovalClassesJson(): string {
       { name: 'upgrade-data-rewrite', description: 'a migration that rewrites existing rows when a user upgrades', migrations: true },
       { name: 'trust-visibility', description: 'who can see or act on data', paths: ['src/auth/**', 'src/visibility/**'], patterns: ['visibility:'], allowed_paths: ['test/**'] },
       { name: 'data-repair', description: 'a command that rewrites user data; explicit and preview-first, never run at upgrade', paths: ['src/commands/repair/**'] },
-      { name: 'default-change', description: 'a default that changes behavior for existing users', patterns: ['DEFAULT_'], allowed_paths: ['test/**', 'docs/**'] },
     ],
   }, null, 2) + '\n';
 }

@@ -100,11 +100,6 @@ export const QM_EDITION = {
   /** Text that points at gstack machinery or files the edition does not ship. */
   forbiddenText: ['~/.claude', '$GSTACK', 'GSTACK_', '{{', 'CLAUDE_SKILL_DIR', '<skill dir>', 'checklist.md', 'greptile',
     'review-log', 'Step 4.', 'Step 5.8', 'Review Army', 'Outside Voice', 'Decision procedure', 'Aside'],
-  /** Template placeholders a kept section may contain; anything else fails generation. */
-  dropResolvers: [
-    'LEARNINGS_LOG', 'GBRAIN_SAVE_RESULTS', 'FLAKE_FIX_NUMBER', 'SHARED_LIBS_RUBRIC', 'TEST_COVERAGE_AUDIT_PLAN',
-    'PLAN_REALITY_ROWS', 'CODEX_PLAN_REVIEW', 'CONFIDENCE_CALIBRATION',
-  ],
   skills: [] as QmSkill[],
   tools: [] as QmTool[],
 };
@@ -139,32 +134,16 @@ QM_EDITION.skills.push(
       '## How to review',
       '',
       '1. Read the whole diff, then the unchanged callers of anything it changes. The README, docs, changelog, comments and tests say what the code is meant to do: that is the spec.',
-      '2. Look for bugs with the categories below. Each hit is a candidate, not a finding.',
+      '2. Look for the defects below. Each hit is a candidate, not a finding.',
       '3. Prove each candidate before you report it: name a concrete input or sequence of events and the wrong result it produces against the spec, and confirm it by reading or running the code. Behavior the spec says is intended is not a bug. Drop any candidate you cannot prove, or that turns out to be fine, and leave it out of the reply.',
       '4. Report only proven bugs you would block the merge on, most severe first; usually that is one to three. For each: `file:line`, one line on what breaks and for which input, one line on the fix. No informational, style, naming, test-coverage or "consider" items unless the user asks for them. When the user asks for a specific output format or explicitly asks for both blocking and non-blocking findings, follow their format and severity split, and still prove every finding from the code (or a scratch repro when it can run) before you report it. If nothing blocks the merge, say `No blocking issues found`: that is a complete review.',
     ].join('\n'),
     parts: [
+      { file: 'hosts/qm/review-source.md', heading: 'Security and authority boundaries (mandatory)', level: 2, replaceText: [['{{SECTION_INDEX:review}}', '']] },
       {
-        file: 'review/checklist.md', heading: 'Review Categories', level: 2,
-        dropBlocks: ['gstack-timing-ok'],
-        replaceText: [
-          ['### Pass 1 — CRITICAL', '### Check first'],
-          ['### Pass 2 — INFORMATIONAL', '### Then check'],
-        ],
-        skipHeadings: [
-          'Gate Integrity', 'Approval Classes and Data Repairs', 'Dead Code & Consistency (version/changelog only — other items handled by maintainability specialist)',
-          'Keyboard-Count Test Loops', 'Distribution & CI/CD Pipeline', 'Repo Conventions & Platform Fit (runs on every PR type)',
-          'Completeness Gaps', 'View/Frontend', 'Async/Sync Mixing (Python-specific)', 'LLM Prompt Issues',
-        ],
-      },
-      {
-        file: 'review/checklist.md', heading: 'Suppressions — DO NOT flag these', level: 2,
-        dropBlocks: ['Eval threshold changes', 'gstack-shortcut'],
-      },
-      { file: 'review/sections/full-workflow.md.tmpl', heading: 'Verification of claims', level: 2 },
-      {
-        file: 'review/SKILL.md.tmpl', heading: 'Important Rules', level: 2,
-        replaceText: [[' (`/gstack-ship`)', '']],
+        file: 'hosts/qm/review-source.md', heading: 'Step 3: Review it', level: 2,
+        dropBlocks: ['Loosened tests or checks'],
+        replaceText: [['Step 3: Review it', 'What counts as a finding'], ['Read `git diff <DIFF_BASE>`, untracked files (`git ls-files --others --exclude-standard`), and directly affected callers/guards:\n', '']],
       },
     ],
     firstStep: { command: 'gstack-diff-base <base>', marker: '\\bgstack-diff-base\\b|\\bgit\\s+(diff|merge-base)\\b' },
@@ -173,11 +152,11 @@ QM_EDITION.skills.push(
   {
     id: 'gstack-plan',
     source: 'plan-eng-review',
-    description: 'Use before building a feature: challenge the scope, then review architecture, code quality, tests and performance, and end with a plan to build. (gstack)',
+    description: 'Use before building a feature: check the plan against the code, find what it forgot, and put the fixes in. (gstack)',
     header: [
-      '# Plan a feature: scope first, then the engineering review',
+      '# Plan a feature: check it against the code before anyone builds it',
       '',
-      'Review a plan, not code: do not build the feature. If the user has not given you the plan or feature description, ask for it and stop.',
+      'Work on the plan, not the code: do not build the feature. If the user has not given you a plan or a feature description, ask for it and stop.',
       '',
       '**Start here.** In the repository (`cd` into it first: the shell starts in the workspace root), run with `execute` to see what already exists:',
       '',
@@ -186,27 +165,10 @@ QM_EDITION.skills.push(
       'ls',
       '```',
       '',
-      'Then read the files the plan touches. Work through Scope Challenge, then Sections 1-4 in order; for each finding give severity, a recommendation and the alternative. Ask about decisions that change scope in one message and stop until the user answers. Finish with the revised plan: what to build, in order, the files it touches, the tests that prove it, and what is NOT in scope.',
+      'Then work through the parts below in order. Put the questions from part 4 in one message, one by one, and stop until the user answers. Finish with one plan: the steps in order with their files, a test for every case from part 2, and what is not included. Then say what you changed in it and what is still open.',
     ].join('\n'),
     parts: [
-      { file: 'plan-eng-review/SKILL.md.tmpl', heading: 'My engineering preferences (use these to guide your recommendations):', level: 2, dropBlocks: ['{{RECOVERABLE_SPEED:compact}}'] },
-      {
-        file: 'plan-eng-review/sections/review-sections.md.tmpl', heading: 'A. Assess the target', level: 2,
-        dropBlocks: ['Search check', 'TODOS cross-reference', 'CC+gstack'],
-        replaceText: [
-          ['Complete these checks before the complexity decision in B. Do not apply scope\nchanges or write findings into the plan yet.', 'Complete these checks before proposing scope changes. Do not write findings into the plan yet.'],
-          [' Use these counts in B.', ' At 8+ files or 2+ new classes or services, propose a smaller arrangement and ask before changing scope.'],
-        ],
-      },
-      {
-        file: 'plan-eng-review/sections/review-sections.md.tmpl', heading: 'Review Sections (after scope is agreed)', level: 2,
-        skipHeadings: ['Continue after Outside Voice'],
-        dropBlocks: ['Decision procedure', 'Test Plan Artifact', 'Confidence Calibration format'],
-        replaceText: [
-          [', using the rubric below', ''],
-          ['Rejected extractions still need coverage for real duplicated-code defects.', 'Rejected extractions still need coverage for real duplicated-code defects.\n\nFor every new codepath, branch and error path in the plan, name the test that proves it (unit, integration or end-to-end) and the regression it would catch. Missing tests become plan items.'],
-        ],
-      },
+      { file: 'plan-eng-review/SKILL.md.tmpl', heading: 'Make the plan ready to build', level: 2, skipHeadings: ['Finish'] },
     ],
     firstStep: { command: 'git log --oneline -10', marker: '\\bgit\\s+log\\b' },
     scripts: {},

@@ -20,6 +20,7 @@
 import type { Page, Frame, Locator } from 'playwright';
 import type { TabSession, RefEntry } from './tab-session';
 import * as Diff from 'diff';
+import { validateOutputPath } from './path-security';
 import { TEMP_DIR, isPathWithin } from './platform';
 import { escapeEnvelopeSentinels, wrapUntrustedPageContent } from './content-security';
 import { stripLoneSurrogates } from './sanitize';
@@ -447,6 +448,13 @@ export async function handleSnapshot(
           'A', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'SUMMARY', 'DETAILS',
         ]);
 
+        // Read from the prototype: on a form, an input named "children" hides the form's own.
+        const getter = (proto: object, name: string) => Object.getOwnPropertyDescriptor(proto, name)!.get!;
+        const childrenOf = getter(Element.prototype, 'children');
+        const parentOf = getter(Node.prototype, 'parentElement');
+        const tagOf = getter(Element.prototype, 'tagName');
+        const innerTextOf = getter(HTMLElement.prototype, 'innerText');
+
         const results: Array<{ selector: string; text: string; reason: string }> = [];
         const seen = new Set<Element>();
         const allElements: Element[] = [];
@@ -457,11 +465,73 @@ export async function handleSnapshot(
           }
         }
 
+        // The page can't change during this synchronous scan, so each ancestor's
+        // floating state, child positions and path are worked out only once.
+        const floating = new Map<Element, boolean>();
+        const isInFloating = (el: Element): boolean => {
+          const walked: Element[] = [];
+          let found = false;
+          let node: Element | null = el;
+          while (node && node !== document.documentElement) {
+            const known = floating.get(node);
+            if (known !== undefined) { found = known; break; }
+            walked.push(node);
+            const style = getComputedStyle(node);
+            const role = node.getAttribute('role');
+            if (((style.position === 'fixed' || style.position === 'absolute') &&
+                parseInt(style.zIndex || '0', 10) >= 10) ||
+              node.hasAttribute('data-floating-ui-portal') ||
+              node.hasAttribute('data-radix-popper-content-wrapper') ||
+              node.hasAttribute('data-radix-portal') ||
+              node.hasAttribute('data-popper-placement') ||
+              role === 'listbox' || role === 'menu') {
+              found = true;
+              break;
+            }
+            node = parentOf.call(node);
+          }
+          for (const seenNode of walked) floating.set(seenNode, found);
+          return found;
+        };
+
+        const childIndexes = new Map<Element, Map<Element, number>>();
+        const childIndex = (parent: Element, child: Element): number => {
+          let indexes = childIndexes.get(parent);
+          if (!indexes) {
+            indexes = new Map();
+            let position = 0;
+            for (const sibling of childrenOf.call(parent)) indexes.set(sibling, ++position);
+            childIndexes.set(parent, indexes);
+          }
+          return indexes.get(child) ?? 0;
+        };
+
+        // Deterministic nth-child CSS path
+        const paths = new Map<Element, string>();
+        const cssPath = (el: Element): string => {
+          const pending: Array<{ node: Element; step: string }> = [];
+          let path = '';
+          let node: Element | null = el;
+          while (node && node !== document.documentElement) {
+            const known = paths.get(node);
+            if (known !== undefined) { path = known; break; }
+            const parent: Element | null = parentOf.call(node);
+            if (!parent) break;
+            pending.push({ node, step: `${tagOf.call(node).toLowerCase()}:nth-child(${childIndex(parent, node)})` });
+            node = parent;
+          }
+          for (let i = pending.length - 1; i >= 0; i--) {
+            path = path ? `${path} > ${pending[i].step}` : pending[i].step;
+            paths.set(pending[i].node, path);
+          }
+          return path;
+        };
+
         for (const el of allElements) {
           // Skip standard interactive elements (already in ARIA tree)
-          if (STANDARD_INTERACTIVE.has(el.tagName)) continue;
+          if (STANDARD_INTERACTIVE.has(tagOf.call(el))) continue;
           // Skip hidden elements
-          if (!(el as HTMLElement).offsetParent && el.tagName !== 'BODY') continue;
+          if (!(el as HTMLElement).offsetParent && tagOf.call(el) !== 'BODY') continue;
 
           const style = getComputedStyle(el);
           const hasCursorPointer = style.cursor === 'pointer';
@@ -470,28 +540,15 @@ export async function handleSnapshot(
           const hasTabindex = !Number.isNaN(parsedTabindex) && parsedTabindex >= 0;
           const hasRole = el.hasAttribute('role');
 
+          // Nothing below can list an element with none of these
+          if (!hasCursorPointer && !hasOnclick && !hasTabindex && !hasRole) continue;
+
           // Check if element is inside a floating container (portal/popover/dropdown)
-          const isInFloating = (() => {
-            let parent: Element | null = el;
-            while (parent && parent !== document.documentElement) {
-              const pStyle = getComputedStyle(parent);
-              const isFloating = (pStyle.position === 'fixed' || pStyle.position === 'absolute') &&
-                parseInt(pStyle.zIndex || '0', 10) >= 10;
-              const hasPortalAttr = parent.hasAttribute('data-floating-ui-portal') ||
-                parent.hasAttribute('data-radix-popper-content-wrapper') ||
-                parent.hasAttribute('data-radix-portal') ||
-                parent.hasAttribute('data-popper-placement') ||
-                parent.getAttribute('role') === 'listbox' ||
-                parent.getAttribute('role') === 'menu';
-              if (isFloating || hasPortalAttr) return true;
-              parent = parent.parentElement;
-            }
-            return false;
-          })();
+          const inFloating = isInFloating(el);
 
           if (!hasCursorPointer && !hasOnclick && !hasTabindex) {
             // For elements inside floating containers, also check for role="option"/"menuitem"
-            if (isInFloating && hasRole) {
+            if (inFloating && hasRole) {
               const role = el.getAttribute('role');
               if (role !== 'option' && role !== 'menuitem' && role !== 'menuitemcheckbox' && role !== 'menuitemradio') continue;
             } else {
@@ -500,24 +557,13 @@ export async function handleSnapshot(
           }
           // Skip elements with ARIA roles UNLESS they're inside a floating container
           // (floating container items may be missed by the accessibility tree)
-          if (hasRole && !isInFloating) continue;
+          if (hasRole && !inFloating) continue;
 
-          // Build deterministic nth-child CSS path
-          const parts: string[] = [];
-          let current: Element | null = el;
-          while (current && current !== document.documentElement) {
-            const parent: Element | null = current.parentElement;
-            if (!parent) break;
-            const siblings = [...parent.children];
-            const index = siblings.indexOf(current) + 1;
-            parts.unshift(`${current.tagName.toLowerCase()}:nth-child(${index})`);
-            current = parent;
-          }
-          const selector = parts.join(' > ');
+          const selector = cssPath(el);
 
-          const text = (el as HTMLElement).innerText?.trim().slice(0, 80) || el.tagName.toLowerCase();
+          const text = (el instanceof HTMLElement && innerTextOf.call(el).trim().slice(0, 80)) || tagOf.call(el).toLowerCase();
           const reasons: string[] = [];
-          if (isInFloating) reasons.push('popover-child');
+          if (inFloating) reasons.push('popover-child');
           if (hasCursorPointer) reasons.push('cursor:pointer');
           if (hasOnclick) reasons.push('onclick');
           if (hasTabindex) reasons.push(`tabindex=${parsedTabindex}`);
@@ -605,6 +651,7 @@ export async function handleSnapshot(
       if (!safeDirs.some((dir: string) => isPathWithin(realPath, dir))) {
         throw new Error(`Path must be within: ${safeDirs.join(', ')}`);
       }
+      validateOutputPath(screenshotPath);
     }
     try {
       // Inject overlay divs at each ref's bounding box
@@ -627,7 +674,7 @@ export async function handleSnapshot(
           // is the AMBIGUITY FALLBACK only, and every fallback use is counted
           // so first-match annotation is never silent. Before this, ONE such
           // ref aborted the entire annotated screenshot (see the catch below) —
-          // which silently cost /qa, /canary and /land-and-deploy the
+          // which silently cost /canary and /land-and-deploy the
           // screenshots their reports reference.
           let locator = entry.locator;
           const matchCount = await locator.count();
@@ -736,6 +783,7 @@ export async function handleSnapshot(
       if (!safeDirs.some((dir: string) => isPathWithin(realPath, dir))) {
         throw new Error(`Path must be within: ${safeDirs.join(', ')}`);
       }
+      validateOutputPath(heatmapPath);
     }
 
     // Parse and validate color map
