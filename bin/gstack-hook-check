@@ -257,15 +257,28 @@ if [ "$BUILD_RC" -gt 128 ]; then
 fi
 
 # built_of <entry> — what bun said about one entry: BUILT_ANY, BUILT_FAIL
-# ("<file:line>\t<message>") and BUILT_FILES (its local modules).
+# ("<file:line>\t<message>") and BUILT_FILES (its local modules). The rows of
+# one entry come together, so one pass over them keeps each entry's answer.
+BUILT_ENTRY=() BUILT_FAILS=() BUILT_LISTS=()
+_n=-1 _last=""
+while IFS='	' read -r _entry _state _at _message; do
+  if [ "$_n" -lt 0 ] || [ "$_entry" != "$_last" ]; then
+    _n=$((_n + 1)) _last=$_entry
+    BUILT_ENTRY[_n]=$_entry BUILT_FAILS[_n]="" BUILT_LISTS[_n]=""
+  fi
+  if [ "$_state" = fail ]; then BUILT_FAILS[_n]="$_at	$_message"; continue; fi
+  case "$_at" in /*|../*) ;; *) BUILT_LISTS[_n]="${BUILT_LISTS[_n]}$ROOT/$_at$NL" ;; esac
+done < "$BUILT"
 built_of() {
   BUILT_ANY=0 BUILT_FAIL="" BUILT_FILES=""
-  while IFS='	' read -r _entry _state _at _message; do
-    [ "$_entry" = "$1" ] || continue
-    BUILT_ANY=1
-    if [ "$_state" = fail ]; then BUILT_FAIL="$_at	$_message"; return 0; fi
-    case "$_at" in /*|../*) ;; *) BUILT_FILES="$BUILT_FILES$ROOT/$_at$NL" ;; esac
-  done < "$BUILT"
+  _n=0
+  while [ "$_n" -lt "${#BUILT_ENTRY[@]}" ]; do
+    if [ "${BUILT_ENTRY[_n]}" = "$1" ]; then
+      BUILT_ANY=1 BUILT_FAIL=${BUILT_FAILS[_n]} BUILT_FILES=${BUILT_LISTS[_n]}
+      return 0
+    fi
+    _n=$((_n + 1))
+  done
 }
 
 # ROWS[i] keeps hook i's output and SCAN[i] its files until one grep has looked

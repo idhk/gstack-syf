@@ -93,8 +93,31 @@ describe('gstack-relink router re-render', () => {
     const router = () => fs.readFileSync(path.join(install, 'SKILL.md'), 'utf8');
     const alias = () => fs.readFileSync(path.join(tmp, 'skills', '_gstack-command', 'SKILL.md'), 'utf8');
     const asAlias = (text: string) => text.replace(/^name: gstack$/m, 'name: _gstack-command');
-    return { run, router, alias, asAlias };
+    return { install, run, router, alias, asAlias };
   }
+
+  test('a router with the plan-mode section loses it when the setting is off', () => {
+    const { install, run, router } = relinkFixture();
+    fs.writeFileSync(path.join(install, 'SKILL.md'), `${router()}\n${SAFE}\n\nFull preamble text.\n`);
+    run('gstack-relink');
+    expect(router()).toContain(SAFE);
+    run('gstack-config', 'set', 'plan_mode_preamble', 'off');
+    run('gstack-relink');
+    expect(router()).not.toContain(SAFE);
+  });
+
+  test('a relink that changes nothing in the router needs no generator', () => {
+    const { install, run, router } = relinkFixture();
+    const before = router();
+    fs.rmSync(path.join(install, 'scripts'));
+    fs.mkdirSync(path.join(install, 'scripts'));
+    fs.writeFileSync(path.join(install, 'scripts', 'gen-skill-docs.ts'), 'process.exit(1);\n');
+    for (const value of ['on', 'off']) {
+      run('gstack-config', 'set', 'plan_mode_preamble', value);
+      expect(run('gstack-relink').stderr).not.toContain('could not re-render the router');
+      expect(router()).toBe(before);
+    }
+  });
 
   test('off strips the router and its _gstack-command alias; on restores both to the committed bytes', () => {
     const { run, router, alias, asAlias } = relinkFixture();

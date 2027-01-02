@@ -638,7 +638,7 @@ describe('gstack-settings-hook: Windows CreateProcess argv budget (#5613)', () =
     invoke(['prune-stale', '--all'], codexEnv);
 
     const lines = fs.readFileSync(argvLog, 'utf8').trim().split('\n').filter(Boolean);
-    expect(lines.length).toBeGreaterThanOrEqual(30);
+    expect(lines.length, 'every operation above starts Bun').toBeGreaterThanOrEqual(19);
     const records = lines.map((line) => {
       const [total, maxArg, hasEval] = line.split('\t').map(Number);
       return { total, maxArg, hasEval };

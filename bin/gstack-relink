@@ -740,7 +740,15 @@ _RETIRED_PASS=0
 # bytes. Only a generated router is rewritten, and only from a checkout that
 # carries the generator; a failed render keeps the current router.
 # plan_mode_preamble=off (#3168) renders it without the plan-mode preamble the
-# same way, and turning it back on restores the committed bytes.
+# same way, and turning it back on restores the committed bytes. The lean router
+# (the default) carries no plan-mode section either way, so it isn't rendered for it.
+_router_plan_mode_differs() {
+  if grep -q '^## Plan Mode Safe Operations' "$_ROUTER" 2>/dev/null; then
+    [ -n "$_PLAN_MODE_ARG" ]
+  else
+    [ -z "$_PLAN_MODE_ARG" ] && grep -q 'PLAN MODE EXCEPTION — ALWAYS RUN' "$_ROUTER" 2>/dev/null
+  fi
+}
 _ROUTER="$INSTALL_DIR/SKILL.md"
 _ROUTER_IS_RENDER=0
 _ROUTER_INSTALL_ROOT_ARG=""
@@ -763,8 +771,7 @@ _PLAN_MODE_ARG=""
 _OP_LEARN_ARG=""
 [ "$("$GSTACK_CONFIG" get operational_learnings 2>/dev/null || true)" != off ] || _OP_LEARN_ARG="--operational-learnings=off"
 if [ -n "$_ROUTER" ] && { [ "$DISABLED" != " " ] || grep -q '^Disabled on this install' "$_ROUTER" 2>/dev/null \
-    || [ -n "$_PLAN_MODE_ARG" ] \
-    || { grep -q 'PLAN MODE EXCEPTION' "$_ROUTER" 2>/dev/null && ! grep -q '^## Plan Mode Safe Operations' "$_ROUTER" 2>/dev/null; }; } \
+    || _router_plan_mode_differs; } \
   && grep -q '<!-- AUTO-GENERATED from' "$_ROUTER" 2>/dev/null && [ -f "$_GEN_SRC/scripts/gen-skill-docs.ts" ]; then
   _ROUTER_TMP="$(mktemp -d "${TMPDIR:-/tmp}/gstack-router.XXXXXX")" || _ROUTER_TMP=""
   _DISABLED_CSV="$(printf '%s' "$DISABLED" | xargs | tr ' ' ',')"

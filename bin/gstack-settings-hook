@@ -257,7 +257,20 @@ export GSTACK_CALLER_CWD
 
 GSTACK_SETTINGS_INPUT="$SETTINGS_FILE"
 export GSTACK_SETTINGS_INPUT
-SETTINGS_FILE=$(bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" --cwd="$_SH_BUN_CWD" "$_SH_RUNNER_DIR/gstack-settings-hook-runner.ts" resolve-path) || exit $?
+# realpath by the shell where it gives the same answer: on Linux, for a file or a
+# free name that is no link, in a folder that can be entered, with no ".." in the
+# path. macOS keeps the runner: its realpath also corrects the case of a path.
+_sh_plain_path() {
+  local dir
+  case "${OSTYPE:-}" in linux*) ;; *) return 1 ;; esac
+  case "$SETTINGS_FILE" in */../*|*/..|*/.|*/) return 1 ;; /*) ;; *) return 1 ;; esac
+  [ ! -L "$SETTINGS_FILE" ] || return 1
+  [ -f "$SETTINGS_FILE" ] || [ ! -e "$SETTINGS_FILE" ] || return 1
+  dir="${SETTINGS_FILE%/*}"
+  dir="$(CDPATH="" cd -P -- "${dir:-/}" 2>/dev/null && pwd -P)" || return 1
+  SETTINGS_FILE="${dir%/}/${SETTINGS_FILE##*/}"
+}
+_sh_plain_path || SETTINGS_FILE=$(bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" --cwd="$_SH_BUN_CWD" "$_SH_RUNNER_DIR/gstack-settings-hook-runner.ts" resolve-path) || exit $?
 if [ "$_lab_early_active" -eq 1 ]; then
   case "$ACTION" in
     list-sources|list-items|diff-event|trust-status|-h|--help) ;;

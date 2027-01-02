@@ -34,7 +34,7 @@ function runHelper(ostype: string, arg: string, stubDir?: string) {
 describe('#4386: setup hands Bun paths it can open under an apostrophe home', () => {
   test('every Bun start whose script is a variable path goes through _bun_path', () => {
     const unwrapped = SETUP.split('\n').filter((line) => line.includes(`${BUN_START}"$`) && !line.includes(`${BUN_START}"$(_bun_path `));
-    expect(unwrapped.map((line) => line.trim())).toEqual([`def="$(${BUN_START}"$SKILL_ROUTE_BIN" --default "$key" 2>/dev/null || true)"`]);
+    expect(unwrapped.map((line) => line.trim())).toEqual([`[ -n "\${SKILL_SWITCH_DEFAULTS:-}" ] || SKILL_SWITCH_DEFAULTS="$(${BUN_START}"$SKILL_ROUTE_BIN" --default skill_routing skill_contracts destructive_guard ceo_review_gate 2>/dev/null || true)"`]);
     expect(SETUP).toContain('SKILL_ROUTE_BIN="$(_bun_path "$SOURCE_GSTACK_DIR/bin/gstack-skill-route")"');
   });
 

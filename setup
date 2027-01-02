@@ -6750,7 +6750,8 @@ _skill_hook_gate() {
   local decision src out def unrecognized=0 matcher="${9:-}"
   local -a regs=("$event" "$cmd" "$matcher")
   [ "$#" -gt 9 ] && regs+=("${@:10}")
-  def="$(bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" "$SKILL_ROUTE_BIN" --default "$key" 2>/dev/null || true)"
+  [ -n "${SKILL_SWITCH_DEFAULTS:-}" ] || SKILL_SWITCH_DEFAULTS="$(bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" --tsconfig-override="${GSTACK_BUN_CONFIG:-/dev/null}" "$SKILL_ROUTE_BIN" --default skill_routing skill_contracts destructive_guard ceo_review_gate 2>/dev/null || true)"
+  def="$(printf '%s\n' "$SKILL_SWITCH_DEFAULTS" | sed -n "s/^$key //p")"
   case "$key:$def" in *:on|destructive_guard:wipes) ;; *) def="off" ;; esac
   if [ -n "$mode" ]; then
     decision="$mode"; src="flag"

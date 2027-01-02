@@ -4,29 +4,29 @@
  *
  * Usage:
  *   gstack-skill-route --explain "<prompt>" [--json] [--threshold <n>]
- *   gstack-skill-route --default <skill_routing|skill_contracts|destructive_guard|ceo_review_gate>
+ *   gstack-skill-route --default <skill_routing|skill_contracts|destructive_guard|ceo_review_gate>...
  *
  * Prints the switch state, the threshold, every candidate skill with its
  * score, best trigger and source (gstack, or the installed SKILL.md), the
  * route the hook would take (up to two skills) and the exact line it
  * would inject. Works with the switch off (a dry run): it never injects
  * anything. --default prints a switch's SWITCH_DEFAULT (on or off; destructive_guard: wipes), the value
- * setup and gstack-config use when the switch is unset. Exit 0, or 2 on a usage error. Docs: docs/skill-routing-and-contracts.md.
+ * setup and gstack-config use when the switch is unset, or one `<switch> <value>` line each when several are named. Exit 0, or 2 on a usage error. Docs: docs/skill-routing-and-contracts.md.
  */
 import {
   ROUTE_THRESHOLD, SWITCH_DEFAULT, hintLine, installedSkillsDir, readSkillSwitch, routePrompt, scanInstalledSkills,
 } from '../lib/skill-route';
 
-const USAGE = 'Usage: gstack-skill-route --explain "<prompt>" [--json] [--threshold <n>]\n       gstack-skill-route --default <skill_routing|skill_contracts|destructive_guard|ceo_review_gate>';
+const USAGE = 'Usage: gstack-skill-route --explain "<prompt>" [--json] [--threshold <n>]\n       gstack-skill-route --default <skill_routing|skill_contracts|destructive_guard|ceo_review_gate>...';
 const args = process.argv.slice(2);
 if (args[0] === '--help' || args[0] === '-h') { process.stdout.write(`${USAGE}\n`); process.exit(0); }
 if (args[0] === '--default') {
-  const name = args[1] ?? '';
-  if (!Object.hasOwn(SWITCH_DEFAULT, name)) {
+  const names = args.length > 1 ? args.slice(1) : [''];
+  if (!names.every((name) => Object.hasOwn(SWITCH_DEFAULT, name))) {
     process.stderr.write(`SKILL_ROUTE_USAGE: --default needs skill_routing, skill_contracts, destructive_guard or ceo_review_gate\n${USAGE}\n`);
     process.exit(2);
   }
-  process.stdout.write(`${SWITCH_DEFAULT[name as keyof typeof SWITCH_DEFAULT]}\n`);
+  process.stdout.write(names.map((name) => `${names.length > 1 ? `${name} ` : ''}${SWITCH_DEFAULT[name as keyof typeof SWITCH_DEFAULT]}\n`).join(''));
   process.exit(0);
 }
 const at = args.indexOf('--explain');
