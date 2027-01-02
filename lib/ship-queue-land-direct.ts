@@ -294,7 +294,7 @@ export function landDirect(ctx: QueueContext, o: DirectOptions): StepOutput {
   if (!ci.green && !noTest) return fail(lines, { code: 'QUEUE_LAND_CHECKS', message: `checks are ${ci.line}`, fix: `wait for pending checks (gstack-pr-wait ${o.pr} --until green), or fix the red one at a new head; then rerun land` });
   const passed = new Set([...ci.checks.filter(c => c.conclusion === 'success').map(c => c.name), ...ci.contexts.filter(c => c.state === 'success').map(c => c.name)]);
   const missing = required.filter(n => !passed.has(n));
-  if (missing.length) return fail(lines, { code: 'QUEUE_LAND_CHECKS', message: `required check(s) ${missing.join(', ')} did not pass at the pin ${o.pin.slice(0, 12)}`, fix: `dispatch them on the branch (gh workflow run <workflow> --ref ${info.headRefName}) and rerun land once they pass; a check that runs on pull_request_target (such as Plain title) cannot be dispatched, so edit the PR title to rerun it` });
+  if (missing.length) return fail(lines, { code: 'QUEUE_LAND_CHECKS', message: `required check(s) ${missing.join(', ')} did not pass at the pin ${o.pin.slice(0, 12)}`, fix: `rerun their run on the pull request (gh run rerun <run id>), or dispatch them on the branch if it has none (gh workflow run <workflow> --ref ${info.headRefName}; GitHub may not count a dispatched run), and rerun land once they pass; a check that runs on pull_request_target (such as Plain title) cannot be dispatched, so edit the PR title to rerun it` });
   const merge = settledView(ctx, o.pr, info);
   const blocked = merge.mergeable === 'MERGEABLE' && merge.mergeStateStatus === 'BLOCKED';
   const whyNot = blocked ? blockedMergeRefusal(ctx, { pr: o.pr, base: ctx.base, passed }) : null;

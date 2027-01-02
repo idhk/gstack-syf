@@ -114,6 +114,8 @@ describe('the plan', () => {
     const durations = Object.fromEntries(many.map(file => [file, 20_000]));
     const shards = (list: string[], later: number) => createFreeCiPlan(list, 4, durations, 'rev', 8, undefined, true, { shards: later }).shards;
     expect(shards(many.slice(0, 40), 9)).toHaveLength(4);
+    expect(shards(many.slice(0, 50), 9)).toHaveLength(4);
+    expect(shards(many.slice(0, 51), 9)).toHaveLength(6);
     const waves = shards(many, 9);
     expect(waves.length).toBeGreaterThan(4);
     expect(Math.max(...waves.slice(4).map(shard => shard.predictedMs))).toBeLessThan(Math.min(...waves.slice(0, 4).map(shard => shard.predictedMs)));

@@ -459,6 +459,24 @@ jobs:
         background: true
         run: find /var/lib/dpkg -type f -print0 | xargs -0 -P 64 -n 32 cat > /dev/null || true
 
+      # One machine in 170 gets a slow connection to GitHub: its fetch took 36
+      # to 98 seconds instead of 2, and the whole run waited for it (runs
+      # 53337116979 and 53342482864). This opens a new connection after 8
+      # seconds. The checkout below finds the commit already here, and does
+      # all of it when this found nothing.
+      - name: Fetch the commit, over a new connection when one is slow
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          git init -q . && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          for try in 1 2 3; do
+            if timeout 8 git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"; then
+              git checkout -q --detach FETCH_HEAD
+              break
+            fi
+            echo "fetch $try took over 8 seconds or failed"
+          done || true
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false

@@ -28,6 +28,8 @@ export interface FreeCiPlan {
  */
 export const FIRST_SHARD_MS = 210_000;
 export const LATER_SHARD_MS = 105_000;
+/** What a first shard takes before others are added: ten more seconds of tests cost less than waiting for a second wave of machines. */
+export const FIRST_SHARD_ALONE_MS = 250_000;
 const SPEED = FIRST_SHARD_MS / 50_000;
 
 /** Files that run in the trailing serial sub-shard under k > 1, never beside another child. */
@@ -63,7 +65,7 @@ export function createFreeCiPlan(files: string[], count: number, durations: Reco
   const packing = shardJobs > 1 ? { ...durations, ...Object.fromEntries(files.filter(alone).map(file => [file, (durations[file] ?? 0) * SPEED])) } : durations;
   const readers = files.filter(file => !ownMachine.includes(file));
   const total = readers.reduce((ms, file) => ms + (packing[normalizeRelativePath(file)] ?? 0), 0);
-  const added = Math.min(later.shards ?? 0, Math.max(0, Math.ceil((total - count * FIRST_SHARD_MS) / LATER_SHARD_MS)));
+  const added = total <= count * FIRST_SHARD_ALONE_MS ? 0 : Math.min(later.shards ?? 0, Math.ceil((total - count * FIRST_SHARD_MS) / LATER_SHARD_MS));
   const packed = packShardsByDurationStratified(readers, count + added, packing, undefined, stratifyUnseeded,
     Array.from({ length: count + added }, (_, index) => (index < count ? 0 : FIRST_SHARD_MS - LATER_SHARD_MS)));
   const planned = packed.shards.map((files, index) => ({ files, predictedMs: packed.predictedMs[index] }));

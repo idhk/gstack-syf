@@ -586,7 +586,8 @@ describe('free-tests workflow wiring', () => {
   test('test jobs give PR and dispatch runs the local main that push runs get from checkout (#3237)', () => {
     const jobs = (Bun.YAML.parse(source) as any).jobs;
     for (const name of ['free-suite']) {
-      const [, checkout, guard] = jobs[name].steps;
+      const at = jobs[name].steps.findIndex((step: any) => step.uses?.startsWith('actions/checkout@'));
+      const [checkout, guard] = jobs[name].steps.slice(at);
       expect(checkout.uses, name).toStartWith('actions/checkout@');
       expect(guard.if, name).toBe("github.ref != 'refs/heads/main'");
       expect(guard.run, name).toBe('git checkout -q -B main');
