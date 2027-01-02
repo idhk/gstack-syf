@@ -122,6 +122,33 @@ describe('gstack-uninstall', () => {
       expect(fs.existsSync(path.join(mockHome, '.gstack', 'config.json'))).toBe(true);
     });
 
+    test('run from a second copy, it removes a skill that only the installed copy has', () => {
+      const skills = path.join(mockHome, '.claude', 'skills');
+      const installed = path.join(skills, 'gstack');
+      const second = path.join(tmpDir, 'second');
+      const page = '---\nname: older-skill\n---\n<!-- AUTO-GENERATED from SKILL.md.tmpl — do not edit directly -->\n<!-- Regenerate: bun run gen:skill-docs -->\n';
+      for (const dir of [installed, second]) {
+        fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
+        for (const file of ['VERSION', 'setup', 'bin/gstack-relink']) fs.writeFileSync(path.join(dir, file), '');
+      }
+      for (const dir of [path.join(installed, 'older-skill'), path.join(skills, 'older-skill'), path.join(skills, 'my-own')]) fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(installed, 'older-skill', 'SKILL.md'), page);
+      fs.symlinkSync(path.join(installed, 'older-skill', 'SKILL.md'), path.join(skills, 'older-skill', 'SKILL.md'));
+      fs.writeFileSync(path.join(skills, 'my-own', 'SKILL.md'), '---\nname: my-own\n---\n');
+
+      const result = spawnSync('bash', [UNINSTALL, '--force'], {
+        stdio: 'pipe',
+        timeout: 30_000,
+        env: { ...process.env, HOME: mockHome, CODEX_HOME: '', GSTACK_DIR: second, GSTACK_STATE_DIR: path.join(mockHome, '.gstack') },
+        cwd: mockGitRoot,
+      });
+
+      expect(result.status, result.stderr.toString()).toBe(0);
+      expect(fs.existsSync(path.join(skills, 'older-skill'))).toBe(false);
+      expect(fs.readFileSync(path.join(skills, 'my-own', 'SKILL.md'), 'utf8')).toBe('---\nname: my-own\n---\n');
+      expect(fs.existsSync(path.join(second, 'setup'))).toBe(true);
+    });
+
     test('clean system outputs nothing to remove', () => {
       const cleanHome = path.join(tmpDir, 'clean-home');
       fs.mkdirSync(cleanHome, { recursive: true });
