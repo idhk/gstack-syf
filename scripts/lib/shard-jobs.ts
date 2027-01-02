@@ -12,8 +12,10 @@
  *     sub-shards settle, serially, in one trailing sub-shard.
  *   - The parallel phase uses the concurrent-phase home guard; every child
  *     uses the shared guard inside it, exactly as full-suite mode does.
- *   - The whole CI shard keeps its k = 1 wall: the parallel sub-shards get it,
- *     and the serial sub-shard gets what is left of it, so k never extends a
+ *   - Each part of a divided file is its own sub-shard; k run at once, the
+ *     longest first, and a lane that is done takes the next one.
+ *   - The whole CI shard keeps its k = 1 wall: the first k sub-shards get it,
+ *     and every later one gets what is left of it, so k never extends a
  *     deadline; every launched child settles before the parent goes on.
  *   - The parent merges every sub-shard result before the single retry pass,
  *     so the five-file retry cap stays per CI shard; a missing, duplicate or
@@ -30,7 +32,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import type { FreeCiPlan, FreeCiResult, FreeShardOutcome } from '../test-free-shards';
 import { guardFreeHome, sharedFreeHome, type FreeHomeGuard, type FreeHomeGuardFactory } from './free-home-guard';
-import { testFilesOf } from '../../lib/free-test-part';
+import { isPartName, testFilesOf } from '../../lib/free-test-part';
 import { normalizeRelativePath } from './shard-engine';
 
 /**
@@ -261,18 +263,24 @@ export interface SubShardAssignment {
   files: string[];
 }
 
+const isPart = (files: readonly string[]) => files.length === 1 && isPartName(files[0]);
+
 /**
- * Split one CI shard into disjoint sub-shards: up to k parallel ones packed by
- * `pack`, then one serial sub-shard for the files `isSerial` names. Throws
- * unless the assignments cover the shard's files exactly once.
+ * Split one CI shard into disjoint sub-shards: up to k parallel ones of whole
+ * files packed by `pack`, each part of a divided file as its own, the longest
+ * by `weigh` first, then one serial sub-shard for the files `isSerial` names.
+ * Throws unless the assignments cover the shard's files exactly once.
  */
 export function assignSubShards(
   planId: string, shard: { shard: number; files: string[] }, jobs: number,
-  isSerial: (file: string) => boolean, pack: (files: string[], count: number) => string[][],
+  isSerial: (file: string) => boolean, pack: (files: string[], count: number) => string[][], weigh: (file: string) => number = () => 0,
 ): SubShardAssignment[] {
   const serial = shard.files.filter(isSerial);
   const parallel = shard.files.filter(file => !isSerial(file));
-  const groups = parallel.length ? pack(parallel, Math.min(jobs, parallel.length)).filter(files => files.length) : [];
+  const packed = parallel.length ? pack(parallel, Math.min(jobs, parallel.length)) : [];
+  const total = (files: string[]) => files.reduce((sum, file) => sum + weigh(file), 0);
+  const groups = packed.flatMap(files => [files.filter(file => !isPartName(file)), ...files.filter(isPartName).map(file => [file])])
+    .filter(files => files.length).sort((a, b) => total(b) - total(a));
   const assignments: SubShardAssignment[] = [
     ...groups.map(files => ({ phase: 'parallel' as const, files })),
     ...(serial.length ? [{ phase: 'serial' as const, files: serial }] : []),
@@ -375,7 +383,7 @@ export function subShardRecordProblems(result: FreeCiResult): string[] {
     || !result.outcome.files.every(file => files.includes(file))) problems.push('sub-shard records do not cover the shard exactly once');
   const prefix = `${result.planId.slice(0, 12)}:${result.outcome.shard}.`;
   if (records.some((record, index) => record.id !== `${prefix}${index + 1}`)
-    || records.filter(record => record.phase === 'parallel').length > result.jobs!
+    || records.filter(record => record.phase === 'parallel' && !isPart(record.files)).length > result.jobs!
     || records.some((record, index) => record.phase === 'serial' ? index !== records.length - 1 : record.phase !== 'parallel')) {
     problems.push('sub-shard ids or phases do not match the plan and --jobs');
   }
@@ -435,6 +443,8 @@ export interface CiShardDeps {
   /** The free runner's single flaky-retry pass over every collected outcome. */
   retry(outcomes: FreeShardOutcome[]): Promise<{ exitCode: number; retry: FreeShardOutcome | null }>;
   pack(files: string[], count: number): string[][];
+  /** Recorded ms of a planned name: the longest sub-shard starts first. */
+  weigh?(file: string): number;
   isSerial(file: string): boolean;
   terminationRequested(): boolean;
   phaseGuard?(files: string[], shards: number): FreeHomeGuard;
@@ -451,7 +461,7 @@ export async function runCiShard(input: CiShardInput, deps: CiShardDeps): Promis
     return { result: { planId: plan.id, revision, outcome, retry: retried.retry }, exitCode: retried.exitCode };
   }
   const startedAt = Date.now();
-  const assignments = assignSubShards(plan.id, shard, jobs, deps.isSerial, deps.pack);
+  const assignments = assignSubShards(plan.id, shard, jobs, deps.isSerial, deps.pack, deps.weigh);
   const total = assignments.length;
   log(`[test:free] CI shard ${shard.shard}/${plan.shards.length} at --jobs ${jobs}: ${assignments
     .map(entry => `sub-shard ${entry.id} = runner shard ${entry.index}/${total} (${entry.phase}, ${entry.files.length} files)`).join('; ')}`);
@@ -465,18 +475,29 @@ export async function runCiShard(input: CiShardInput, deps: CiShardDeps): Promis
   const serial = assignments.filter(entry => entry.phase === 'serial');
   const phaseProblems: string[] = [];
   const settled: SubShardSettlement[] = [];
+  const runInRest = async (entry: SubShardAssignment, before: string, homeGuard?: FreeHomeGuardFactory): Promise<SubShardSettlement> => {
+    const left = startedAt + wallTimeoutMs - Date.now();
+    return deps.terminationRequested() ? { assignment: entry, error: `cancelled after ${before}` }
+      : left <= 0 ? { assignment: entry, error: `no wall left after ${before}` } : run(entry, homeGuard, left);
+  };
   if (parallel.length) {
+    const lanes = Math.min(jobs, parallel.length);
     const guard = deps.phaseGuard ?? ((files: string[], shards: number) => guardFreeHome(files, process.env, { kind: 'concurrent', shards }));
-    const phaseHome = guard(parallel.flatMap(entry => entry.files), parallel.length);
-    settled.push(...await Promise.all(parallel.map(entry => run(entry, sharedFreeHome))));
+    const phaseHome = guard(parallel.flatMap(entry => entry.files), lanes);
+    const results: SubShardSettlement[] = [];
+    let next = lanes;
+    await Promise.all(parallel.slice(0, lanes).map(async (first, lane) => {
+      results[lane] = await run(first, sharedFreeHome);
+      while (next < parallel.length) {
+        const index = next++;
+        results[index] = await runInRest(parallel[index], 'the sub-shards before it', sharedFreeHome);
+      }
+    }));
+    settled.push(...results);
     const homeChange = phaseHome.verify();
     if (homeChange) phaseProblems.push(homeChange);
   }
-  for (const entry of serial) {
-    const left = startedAt + wallTimeoutMs - Date.now();
-    settled.push(deps.terminationRequested() ? { assignment: entry, error: 'cancelled before the serial phase' }
-      : left <= 0 ? { assignment: entry, error: 'no wall left after the parallel phase' } : await run(entry, undefined, left));
-  }
+  for (const entry of serial) settled.push(await runInRest(entry, 'the parallel phase'));
   const merged = mergeSubShardOutcomes(shard, settled, Date.now() - startedAt, phaseProblems);
   for (const problem of merged.problems) console.error(`[test:free] ${FREE_SUBSHARD_REJECTED}: CI shard ${shard.shard}: ${problem}`);
   for (const record of merged.records.filter(entry => entry.status === 'timed-out')) {

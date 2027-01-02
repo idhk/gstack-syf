@@ -1859,15 +1859,18 @@ per-shard k (below); a shard with no planned k runs one child (`k = 1`).
   (an empty shard takes 1); anything else stops with `FREE_JOBS_INVALID`, as
   does a bad `--shard-jobs` or one without `--ci-plan`. `GSTACK_FREE_JOBS` sets
   the local full-suite process count and never changes `--ci-run`.
-- Files are split into disjoint sub-shards packed by the duration seed. Each
-  sub-shard has an id (`<plan id prefix>:<shard>.<n>`) bound to its file list.
+- Files are split into disjoint sub-shards packed by the duration seed: at most
+  k of whole files, and each [part of a long file](#long-files-in-parts) as its
+  own. k of them run at once, the longest first, and a lane that is done takes
+  the next one. Each sub-shard has an id (`<plan id prefix>:<shard>.<n>`) bound
+  to its file list.
   Files in `TREE_MUTATING` or `SLOW_UNDER_LOAD` run after the parallel
   sub-shards settle, serially, in one trailing sub-shard.
 - The parallel phase uses the concurrent-phase real-home guard, the same one
   full-suite mode uses; the serial sub-shard guards itself and names its files.
-- The CI shard keeps its k = 1 wall deadline: the parallel sub-shards get it,
-  and the serial sub-shard gets whatever is left of it, so k never extends a
-  deadline. The parent waits for every child to settle.
+- The CI shard keeps its k = 1 wall deadline: the first k sub-shards get it, and
+  every later one, the serial one too, gets whatever is left of it, so k never
+  extends a deadline. The parent waits for every child to settle.
 - The parent merges every sub-shard result into the shard's one `outcome`
   before the single flaky-retry pass, so the five-file retry cap stays per CI
   shard. A missing, duplicate or incomplete sub-shard result fails the shard

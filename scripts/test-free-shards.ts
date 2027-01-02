@@ -2115,7 +2115,7 @@ async function main(): Promise<number> {
       runShard: (files, shardNumber, totalShards, runOptions) => runFreeNames(files, shardNumber, totalShards, { ...runOptions, ...(options.junitDir ? { junitDir: options.junitDir } : {}), ...(curation ? {} : { onJunit: xml => slowFileWarnings(shard.files, junitFileTimes(xml), durations).forEach(line => console.log(line)) }) }),
       retry: outcomes => retryFailedFreeFiles(outcomes, plan.shards.length, options),
       pack: (files, count) => packShardsByDuration(files, count, durations, globalFallback).shards,
-      isSerial: runsSerialUnderJobs,
+      weigh: file => durations[normalizeRelativePath(file)] ?? globalFallback, isSerial: runsSerialUnderJobs,
       terminationRequested: isTerminationRequested,
     });
     writeJson(options.result!, result);

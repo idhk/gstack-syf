@@ -184,6 +184,15 @@ describe('sub-shard assignment', () => {
       .map(entry => entry.phase)).toEqual(['serial']);
   });
 
+  test('each part of a divided file is its own sub-shard and the longest sub-shard comes first', () => {
+    const part = (n: number) => `test/long.test.ts [${n}/3]`;
+    const ms: Record<string, number> = { [files[0]]: 4_000, [files[1]]: 5_000, [part(1)]: 20_000, [part(2)]: 7_000, [part(3)]: 30_000, [EXCLUSIVE]: 90_000 };
+    const assignments = assignSubShards('plan', { shard: 1, files: Object.keys(ms) }, 2, file => file === EXCLUSIVE,
+      () => [[files[0], part(1), part(2)], [files[1], part(3)]], file => ms[file]);
+    expect(assignments.map(entry => entry.files)).toEqual([[part(3)], [part(1)], [part(2)], [files[1]], [files[0]], [EXCLUSIVE]]);
+    expect(assignments.map(entry => entry.id)).toEqual(['plan:1.1', 'plan:1.2', 'plan:1.3', 'plan:1.4', 'plan:1.5', 'plan:1.6']);
+  });
+
   test('a packer that drops or repeats a file is rejected before any child starts', () => {
     expect(() => assignSubShards('p', { shard: 2, files }, 2, () => false, packFiles => [packFiles, [packFiles[0]]])).toThrow(/FREE_SUBSHARD_REJECTED/);
     expect(() => assignSubShards('p', { shard: 2, files }, 2, () => false, packFiles => [packFiles.slice(1)])).toThrow(/exactly once/);
@@ -214,6 +223,48 @@ describe('k > 1: merge, rejection and one retry pass per CI shard', () => {
     expect(h.retries).toHaveLength(1);
     expect(() => verifyFreeCiResults({ ...h.plan, shards: [{ ...h.shard, jobs: 3 }] }, [result])).not.toThrow();
     expect(() => verifyFreeCiResults(h.plan, [result])).toThrow('CI shard 1 ran at --jobs 3; the plan says 1');
+  });
+
+  test('a lane that is done takes the next waiting part, never more than k run at once, and the exclusive file waits for all of them', async () => {
+    const parts = [1, 2, 3, 4].map(n => `test/long.test.ts [${n}/4]`);
+    let running = 0, most = 0, release = () => {};
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    const h = harness([...parts, EXCLUSIVE], async runFiles => {
+      if (runFiles[0] === parts[3]) release();
+      if (runFiles[0] === parts[0]) await slow;
+      return passed(runFiles);
+    });
+    h.deps.weigh = file => -parts.indexOf(file);
+    const runShard = h.deps.runShard;
+    h.deps.runShard = async (...args) => {
+      most = Math.max(most, ++running);
+      try { return await runShard(...args); } finally { running--; }
+    };
+    const { result, exitCode } = await h.run(2);
+    expect(exitCode).toBe(0);
+    expect(most).toBe(2);
+    expect(h.calls.map(call => call.files)).toEqual([...parts, EXCLUSIVE].map(file => [file]));
+    expect(h.calls.at(-1)!.startedAt).toBeGreaterThanOrEqual(Math.max(...h.calls.slice(0, -1).map(call => call.endedAt!)));
+    expect(h.guards).toEqual([{ files: parts, shards: 2 }]);
+    expect(h.calls[2].options.wallTimeoutMs).toBeLessThan(h.calls[0].options.wallTimeoutMs);
+    expect(subShardRecordProblems(result)).toEqual([]);
+  });
+
+  test('a waiting part with no wall left, or one behind a cancelled run, is never started and fails the shard', async () => {
+    const errors = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const parts = [1, 2, 3].map(n => `test/long.test.ts [${n}/3]`);
+      const late = harness(parts, async runFiles => { await new Promise(resolve => setTimeout(resolve, 60)); return passed(runFiles); });
+      late.deps.weigh = file => -parts.indexOf(file);
+      const { result } = await runCiShard({ plan: late.plan, shard: late.shard, revision: 'revision-a', jobs: 2, wallTimeoutMs: 50, verbose: false, context }, late.deps);
+      expect(late.calls.map(call => call.files[0])).toEqual(parts.slice(0, 2));
+      expect(result.subShards!.at(-1)).toMatchObject({ status: 'missing', files: [parts[2]] });
+      expect(result.outcome.status).toBe('failed');
+      const cancelled = harness(parts);
+      cancelled.cancel();
+      expect((await cancelled.run(2)).result.outcome.status).toBe('failed');
+      expect(cancelled.calls).toHaveLength(2);
+    } finally { errors.mockRestore(); }
   });
 
   test('failures from every sub-shard are collected first, so k never multiplies the five-file retry cap', async () => {

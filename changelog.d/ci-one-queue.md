@@ -1,0 +1,1 @@
+A contributor's pull request waits less for its slowest test machine: inside one machine, a free lane now takes the longest test still waiting, where it used to sit idle while another lane worked through its own list. Every test still runs, and a test that couldn't start still fails the check.
